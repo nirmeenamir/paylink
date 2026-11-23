@@ -1,0 +1,421 @@
+@startuml PayLink_Domain_Class_Diagram
+' PayLink — Phase 1 Domain Class Diagram
+' Source of truth: PayLink_Team_Naming_Dictionary_FINAL.md (§03-§05, §11)
+' Conventions: money = Decimal (EGP, never float); timestamps in UTC;
+'              diagram state labels = CamelCase; enum values = UPPER_SNAKE_CASE.
+
+title PayLink — Domain Class Diagram (Phase 1)
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+package "accounts_wallet" {
+  class User {
+    - id : UUID
+    - full_name : str
+    - phone : str
+    - email : str
+    - role : UserRole
+    - verification_level : VerificationLevel
+    - is_blocked : bool
+    - blocked_until : datetime?
+    - created_at : datetime
+    + can_pay(amount : Decimal) : bool
+    + block(until : datetime) : None
+    + unblock() : None
+  }
+
+  class Wallet {
+    - id : UUID
+    - user_id : UUID
+    - currency : str = "EGP"
+    + /available_balance() : Decimal
+    + /held_balance() : Decimal
+    + top_up(amount : Decimal) : LedgerEntry
+    + hold(amount : Decimal) : LedgerEntry
+    + release(amount : Decimal) : LedgerEntry
+    + charge(amount : Decimal) : LedgerEntry
+  }
+
+  class LedgerEntry {
+    - id : UUID
+    - wallet_id : UUID
+    - payment_id : UUID?
+    - entry_type : LedgerEntryType
+    - bucket : LedgerBucket
+    - amount : Decimal
+    - description : str
+    - created_at : datetime
+  }
+
+  enum UserRole {
+    CUSTOMER
+    AGENT
+    ADMIN
+    SUPPORT
+  }
+
+  enum VerificationLevel {
+    BASIC
+    VERIFIED
+  }
+
+  enum LedgerEntryType {
+    TOPUP
+    HOLD
+    HOLD_RELEASE
+    CHARGE
+    FEE_INCOME
+    COMMISSION
+    REFUND
+  }
+
+  enum LedgerBucket {
+    AVAILABLE
+    HELD
+  }
+}
+
+package "biller_catalog" {
+  class Biller {
+    - id : UUID
+    - code : BillerCode
+    - name : str
+    - is_active : bool
+    - protocol : str
+  }
+
+  class BillerService {
+    - id : UUID
+    - biller_id : UUID
+    - name : str
+    - min_amount : Decimal
+    - max_amount : Decimal
+    - is_active : bool
+  }
+
+  class ServiceField {
+    - id : UUID
+    - service_id : UUID
+    - field_name : str
+    - field_label : str
+    - is_required : bool
+  }
+
+  enum BillerCode {
+    ELECTROCO
+    AQUACO
+    TOPUPNET
+    NETCO
+  }
+}
+
+package "payment_processing" {
+  class Payment {
+    - id : UUID
+    - reference : str
+    - idempotency_key : str
+    - customer_id : UUID
+    - agent_id : UUID?
+    - service_id : UUID
+    - bill_reference : str
+    - amount : Decimal
+    - fee_amount : Decimal
+    - total_amount : Decimal
+    - state : PaymentStatus
+    - biller_transaction_id : str?
+    - failure_reason : str?
+    - created_at : datetime
+    - updated_at : datetime
+    + initiate() : Payment
+    + hold_funds() : None
+    + send_to_biller() : None
+    + confirm() : None
+    + refuse(reason : str) : None
+    + mark_unknown() : None
+    + reconcile_outcome() : None
+    + transition(event : str) : None
+  }
+
+  class PaymentStatusHistory {
+    - id : UUID
+    - payment_id : UUID
+    - from_state : PaymentStatus
+    - to_state : PaymentStatus
+    - event : str
+    - created_at : datetime
+  }
+
+  class IdempotencyRecord {
+    - id : UUID
+    - idempotency_key : str
+    - payment_id : UUID
+    - response_snapshot : json
+  }
+
+  enum PaymentStatus {
+    INITIATED
+    FUNDS_HELD
+    SENT_TO_BILLER
+    COMPLETED
+    FAILED
+    UNKNOWN
+    REJECTED
+    REFUNDED
+  }
+
+  ' State pattern hierarchy (NOT persisted; no id, no table)
+  abstract class PaymentState {
+    # payment : Payment
+    + on_fraud_passed() : PaymentState
+    + on_fraud_failed() : PaymentState
+    + on_request_sent() : PaymentState
+    + on_biller_confirmed() : PaymentState
+    + on_biller_refused() : PaymentState
+    + on_timeout() : PaymentState
+    + on_late_confirmation() : PaymentState
+    + on_late_refusal() : PaymentState
+    + on_hold_released() : PaymentState
+  }
+
+  class InitiatedState
+  class FundsHeldState
+  class SentToBillerState
+  class CompletedState
+  class FailedState
+  class UnknownState
+  class RejectedState
+  class RefundedState
+}
+
+package "biller_integration" {
+  ' External integration seam (no persistence)
+  interface BillerAdapter {
+    + inquire_bill(service_id : UUID, fields : dict) : BillInquiryResult
+    + send_payment(payment : Payment) : BillerResult
+    + query_payment(reference : str) : BillerResult
+    + handle_callback(payload : dict) : BillerResult
+  }
+
+  class ElectroCoAdapter
+  class AquaCoAdapter
+  class TopUpNetAdapter
+  class NetCoAdapter <<optional>>
+}
+
+package "fees_commissions" {
+  class FeeRule {
+    - id : UUID
+    - service_id : UUID
+    - fee_type : FeeType
+    - fixed_amount : Decimal?
+    - percentage : Decimal?
+    - min_fee : Decimal?
+    - tier_threshold : Decimal?
+    - tier_low_fee : Decimal?
+    - tier_high_fee : Decimal?
+    - promo_start : date?
+    - promo_end : date?
+    + calculate(amount : Decimal, on : date) : Decimal
+  }
+
+  class LimitConfig {
+    - id : UUID
+    - verification_level : VerificationLevel
+    - daily_limit : Decimal
+    - min_payment : Decimal
+    - max_payment : Decimal
+  }
+
+  class Commission {
+    - id : UUID
+    - payment_id : UUID
+    - agent_id : UUID
+    - amount : Decimal
+    - rate : Decimal
+  }
+
+  enum FeeType {
+    FIXED
+    PERCENTAGE
+    TIERED
+  }
+}
+
+package "notifications" {
+  class Notification {
+    - id : UUID
+    - user_id : UUID
+    - payment_id : UUID
+    - channel : NotificationChannel
+    - template : str
+    - status : NotificationStatus
+    - attempts : int
+    - created_at : datetime
+    + send() : None
+    + retry() : None
+  }
+
+  enum NotificationChannel {
+    SMS
+    EMAIL
+    PUSH
+  }
+
+  enum NotificationStatus {
+    PENDING
+    SENT
+    UNDELIVERED
+  }
+}
+
+package "fraud_checks" {
+  ' Chain of Responsibility (no persistence)
+  abstract class FraudRule {
+    + check(payment : Payment) : FraudResult
+  }
+
+  class DailyLimitRule
+  class VelocityRule
+  class BlockedAccountRule
+
+  class FraudChain {
+    - rules : List<FraudRule>
+    + add(rule : FraudRule) : None
+    + check(payment : Payment) : FraudResult
+  }
+}
+
+package "reconciliation" {
+  class SettlementRecord {
+    - id : UUID
+    - biller_id : UUID
+    - biller_transaction_id : str
+    - amount : Decimal
+    - settlement_date : date
+  }
+
+  class ReconciliationReport {
+    - id : UUID
+    - report_date : date
+    - matched_count : int
+    - difference_count : int
+  }
+
+  class ReconciliationDifference {
+    - id : UUID
+    - report_id : UUID
+    - payment_id : UUID?
+    - biller_transaction_id : str
+    - difference_type : str
+    - details : str
+  }
+}
+
+package "shared" {
+  class AuditLog {
+    - id : UUID
+    - actor_id : UUID?
+    - action : str
+    - entity_type : str
+    - entity_id : UUID?
+    - reason : str
+    - created_at : datetime
+  }
+}
+
+' ===== Relationships (multiplicities per Dictionary §03) =====
+
+User "1" -- "1" Wallet
+Wallet "1" -- "0..*" LedgerEntry
+
+Biller "1" -- "1..*" BillerService
+BillerService "1" -- "0..*" ServiceField
+BillerService "1" -- "0..*" FeeRule
+
+User "1" -- "0..*" Payment : customer
+User "0..1" -- "0..*" Payment : agent
+BillerService "1" -- "0..*" Payment : service_id
+
+Payment "1" -- "0..*" LedgerEntry
+Payment "1" -- "0..*" PaymentStatusHistory
+Payment "1" -- "0..*" Notification
+Payment "1" -- "0..1" Commission
+Payment "1" -- "1" IdempotencyRecord
+Payment "1" -- "0..*" ReconciliationDifference
+
+User "1" -- "0..*" Notification : receives
+User "1" -- "0..*" Commission : earns (agent)
+User "1" -- "0..*" AuditLog : actor
+
+Biller "1" -- "0..*" SettlementRecord
+ReconciliationReport "1" -- "0..*" ReconciliationDifference
+
+' ===== Pattern wiring =====
+
+BillerAdapter <|.. ElectroCoAdapter
+BillerAdapter <|.. AquaCoAdapter
+BillerAdapter <|.. TopUpNetAdapter
+BillerAdapter <|.. NetCoAdapter
+
+FraudRule <|-- DailyLimitRule
+FraudRule <|-- VelocityRule
+FraudRule <|-- BlockedAccountRule
+FraudChain o-- "0..*" FraudRule : rules
+
+PaymentState <|-- InitiatedState
+PaymentState <|-- FundsHeldState
+PaymentState <|-- SentToBillerState
+PaymentState <|-- CompletedState
+PaymentState <|-- FailedState
+PaymentState <|-- UnknownState
+PaymentState <|-- RejectedState
+PaymentState <|-- RefundedState
+
+Payment "1" --> "1" PaymentState : delegates to
+
+' ===== Notes =====
+
+note right of Wallet
+  available_balance and held_balance are DERIVED
+  from ledger_entries and their `bucket`
+  (AVAILABLE / HELD). No balance column is persisted.
+end note
+
+note bottom of PaymentStatus
+  Persisted DB enum for payments.state
+  (named PaymentState in the dictionary).
+end note
+
+note right of PaymentState
+  Abstract State-pattern class; NOT a table.
+  Its 8 concrete subclasses encode the allowed
+  transitions of Dictionary §06.
+end note
+
+note right of NetCoAdapter
+  Optional biller (excluded from the
+  three mandatory live billers).
+end note
+
+note bottom of BillerCode
+  DB stores Biller.code as a string;
+  BillerCode enumerates the known billers.
+end note
+
+note as UNIQUE_CONSTRAINTS
+  UNIQUE constraints:
+  users.phone; wallets.user_id; billers.code;
+  payments.reference; payments.idempotency_key;
+  idempotency_records.idempotency_key; idempotency_records.payment_id
+end note
+
+note as CONVENTIONS
+  Money: Decimal / DECIMAL(18,2), EGP only.
+  Timestamps: UTC.
+  Classes without an `id` here are non-persisted
+  (adapters, state classes, fraud rules, chain).
+end note
+
+@enduml
