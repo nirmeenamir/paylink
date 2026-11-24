@@ -276,19 +276,18 @@ As an admin, I want to see daily totals, so that I can follow business performan
 
 ## NFR-3: Resilience
 
-**Priority:** Must
+Priority: Must
 
-**Requirement:** A biller outage does not stop payments to other billers, and a payment still completes if the SMS provider is down.
+Requirement: An outage affecting one biller does not stop payments to other billers, and an SMS provider outage does not prevent a payment from completing.
 
-**Target:** 100% of payments to healthy billers succeed while one biller is down; a biller that does not answer within 10 seconds leads to the Unknown state with the money still held.
+Target: In a one-minute automated test, send 30 payment requests to each of two healthy billers while a third biller is unavailable. All requests to the healthy billers complete successfully. Requests to the unavailable biller become Unknown after 10 seconds, and their funds remain held.
 
-**Tool:** the unit-testing framework, with the mock billers (which can be told to fail on purpose) started by docker compose.
+Tool: Automated tests using the mock billers and SMS provider in the docker compose stack.
 
-**How it is measured:**
-- Automated test for hard case 2: ElectroCo answers after 12 seconds; the test checks that the payment is Unknown and the money is held.
-- Test with one mock biller switched off: payments are sent to the other two billers and the success rate is counted.
-- Automated test for hard case 5: the SMS provider is down and the payment still completes.
-
+How it is measured:
+- Run two healthy mock billers and one unavailable mock biller, then send 30 requests to each healthy biller during one minute.
+- Check that requests to the healthy billers complete successfully, while requests to the unavailable biller become Unknown after 10 seconds and the funds remain HELD.
+- Disable the SMS provider and check that the payment still completes.
 ---
 
 ## NFR-4: Modifiability
@@ -327,9 +326,9 @@ As an admin, I want to see daily totals, so that I can follow business performan
 
 **Priority:** Must
 
-**Requirement:** The domain logic is covered by automated tests, and the pipeline measures the coverage on every push.
+Requirement: The system's domain logic is covered by automated tests, and the pipeline reports the coverage percentage.
 
-**Target:** At least 70% line coverage on domain logic, measured in CI, and 8 separate automated tests, one for each hard case in the brief (section 2.7), each proving the outcome the brief requires. Domain logic means the rule code of the modules (payment state, fees, fraud rules, wallet and ledger rules, reconciliation), not controllers or configuration files.
+Target: In Phase 2, line coverage for domain logic is at least 70%, with a separate automated test for each of the eight hard cases in section 2.7 of the brief. In Phase 1, GitHub Actions builds, lints, and runs at least one automated test.
 
 **Tool:** the coverage tool of the unit-testing framework, reported by GitHub Actions.
 

@@ -1,0 +1,95 @@
+@startuml PayLink_Payment_State_Diagram
+' PayLink — Phase 1 State Diagram of a Payment
+' Source: Student Brief §2.5 (Payment life cycle) + Team Naming Dictionary §05, §06
+' Conventions: state labels = CamelCase (Dictionary §01); persisted enum values
+'              (payments.state) = UPPER_SNAKE_CASE, shown in the notes only.
+' Exactly 8 states and 9 transitions. No other transitions are allowed (FR-11).
+
+title PayLink — State Diagram of a Payment (Brief §2.5)
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam state {
+  BackgroundColor #F7F7F7
+  BorderColor #444444
+  ArrowColor #333333
+}
+skinparam state<<final>> {
+  BackgroundColor #E8EEF7
+  BorderColor #1F3A5F
+}
+
+hide empty description
+
+state Initiated
+state FundsHeld
+state SentToBiller
+state Unknown
+state Failed
+
+state Completed <<final>>
+state Rejected  <<final>>
+state Refunded  <<final>>
+
+[*] --> Initiated : payment created
+
+' ===== The 9 allowed transitions (Brief §2.5 / Dictionary §06) =====
+
+Initiated --> FundsHeld : Fraud checks pass and\nwallet has enough funds\n[fraud_passed_and_funds_ok]
+Initiated --> Rejected : Fraud check fails or\nfunds are insufficient\n[fraud_failed_or_insufficient_funds]
+
+FundsHeld --> SentToBiller : Request sent to biller\n[request_sent]
+
+SentToBiller --> Completed : Biller confirms\n[biller_confirmed]
+SentToBiller --> Failed : Biller refuses\n[biller_refused]
+SentToBiller --> Unknown : No answer within the timeout\n[timeout]
+
+Unknown --> Completed : Biller later confirms\n(callback, retry or settlement file)\n[late_confirmation]
+Unknown --> Failed : Biller later refuses, or\nreconciliation finds no payment\n[late_refusal_or_not_found]
+
+Failed --> Refunded : Hold released to the wallet\n[hold_released]
+
+' ===== Final states =====
+
+Completed --> [*]
+Rejected --> [*]
+Refunded --> [*]
+
+' ===== Notes =====
+
+note right of Initiated
+  Persisted as payments.state = INITIATED
+  Fraud checks run as a FraudChain
+  (daily limit, velocity, blocked account).
+end note
+
+note left of FundsHeld
+  Money moves AVAILABLE -> HELD
+  (ledger entry HOLD). Not spent yet.
+end note
+
+note right of SentToBiller
+  biller_timeout_seconds = 10
+  for live billers.
+end note
+
+note bottom of Unknown
+  Money stays HELD. Never refunded automatically.
+  Re-queried up to 3 times (after 1, 5 and 15 min),
+  then waits for nightly reconciliation.
+  There is NO direct Unknown -> Refunded transition.
+end note
+
+note bottom of Failed
+  Hold is released exactly once (HOLD_RELEASE),
+  then the payment becomes Refunded.
+end note
+
+note as FINALS
+  Final states: Completed, Rejected, Refunded.
+  Rejected: no money was ever held.
+  The optional FR-27 refund of a completed payment
+  is a separate workflow and is NOT a transition here.
+end note
+
+@enduml
