@@ -1,8 +1,3 @@
----
-id: prompt-log
-aliases: []
-tags: []
----
 # Prompt Log
 
 | Date | Author | Stage | Tool and model | Prompt | Summary of answer | Verdict (accepted/fixed/rejected) and why |
@@ -16,11 +11,7 @@ tags: []
 | 2026-11-23 | Nirmeen (Person 4) | Skeleton | Claude | Install FastAPI requirements and run the first test | Told me to run pip in the MSYS2 UCRT64 terminal and suggested Python 3.12 | Fixed: ruff failed to build there (mingw Python has no Rust wheels) and 3.12 was not installed. Used the Windows py launcher with Python 3.14 and a fresh venv |
 | 2026-11-23 | Nirmeen (Person 4) | Docker | Claude | Write a multi-stage Dockerfile and docker-compose.yml with FastAPI and PostgreSQL | Multi-stage build, non-root user, healthchecks, config from .env | Accepted: tested with docker compose up --build, both services healthy, /health returns 200 |
 | 2026-11-24 | Nirmeen (Person 4) | CI | Claude | Write a GitHub Actions workflow: lint, test, compose check, image build | Workflow with ruff, pytest, docker compose config and docker build | Accepted: CI green in 35 seconds. Also caught a mistake of mine: I had committed on main instead of feat/ci, fixed before pushing |
-<<<<<<< HEAD
 | 2026-11-23 | Sama | Requirements | Claude | "Analyze the PayLink Student Brief and write a half-page Problem Summary." | Generated a summary explaining PayLink, its main challenges, and the project's overall goal. | Fixed: Shortened and simplified the response to focus on the main problem and project goal, removing unnecessary details. |
 | 2026-11-23 | Sama | Design | Claude | "Generate an initial PlantUML Use Case Diagram for PayLink based on the requirements." | Generated the first diagram code containing actors and use cases. | Fixed: The initial code had missing or incorrect actor connections and relationships. Reviewed the diagram and requested corrections until the final version was accepted by the team. |
 | 2026-11-24 | Sama | Design | Claude | "Review and revise the Use Case Diagram to improve its layout, relationships, naming, and readability." | Suggested revised diagram versions and naming conventions, including actor/use-case relationships and `<<include>>` relationships. | Fixed: Some versions still had layout and relationship issues. Reviewed the suggestions, requested further corrections, and aligned the final diagram with the team's Naming and Design Dictionary. |
-||||||| parent of 5bf28b5 (docs(design): add pay-bill sequence and sequence consistency review (AI-assisted: opencode/deepseek-v4.1-flash-free))
-=======
 | 2026-11-24 | Abdallah | Design | opencode (deepseek-v4.1-flash-free) | "Review sequence-payment.puml and sequence-refund.puml against class.puml and er.puml; fix any inconsistencies and add both reviews to consistency-review.md." | Created the pay-bill sequence (inquiry -> fee -> idempotent submit -> fraud/limit -> hold -> biller -> confirmation/refusal/timeout -> receipt) and found a missing `Payment.idempotency_key`, no `Commission` row, `FEE_INCOME` without a wallet, incomplete audit/history coverage, and a missing `LimitConfig` min/max check. Fixed those, hardened the refund notes, and added §9–§11 to the review. | Accepted/Fixed: approved the fixes and `plantuml -checkonly` passes for all five sources. The initial sequence omitted the idempotency key and Commission persistence and left the fee-income ledger entry without a wallet; corrected to match `payments`, `commissions` and `ledger_entries.wallet_id` NOT NULL. |
->>>>>>> 5bf28b5 (docs(design): add pay-bill sequence and sequence consistency review (AI-assisted: opencode/deepseek-v4.1-flash-free))
