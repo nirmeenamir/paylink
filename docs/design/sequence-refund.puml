@@ -4,10 +4,6 @@
 ' Participants: ONLY names from Dictionary §07, in the same relative order.
 ' Push notifications are sent by NotificationService (no extra PushProvider).
 ' Money: Decimal (EGP). Event names (snake_case) = Dictionary §06.
-' Team proposals NOT yet in the Dictionary (to be approved via change control):
-'   failure_reason values (BILLER_REFUSED, NOT_FOUND_AT_BILLER),
-'   audit actions (PAYMENT_REFUNDED, HOLD_RELEASE_FAILED),
-'   Ledger result codes (HOLD_NOT_FOUND), method name release_hold_atomic.
 
 title PayLink — Sequence Diagram: Refund a Failed Payment
 
@@ -31,6 +27,8 @@ note over PaymentService
   Precondition: payment is FundsHeld and the money is HELD
   (hold already done: HOLD entries in the ledger).
   Happy path (biller confirms -> Completed) is in the "pay a bill" diagram.
+  This flow starts when the biller refuses, or when Unknown is later
+  resolved as Failed. A timeout alone does not start a refund.
 end note
 
 PaymentService -> PaymentService : transition("request_sent")\nFundsHeld -> SentToBiller
@@ -80,14 +78,14 @@ else Live biller (ElectroCo / AquaCo): no answer within biller_timeout_seconds (
   end
 end
 
-alt [payment.state == Failed]
+alt Payment state is Failed
   ' ---- release the hold (release exactly once) ----
   PaymentService -> WalletService : release(total_amount, payment)
   activate WalletService
 
-  WalletService -> Ledger : release_hold_atomic(payment_id, total_amount)
+  WalletService -> Ledger : release_hold_atomic(payment_id, total_amount)\nLedger reversal (HOLD_RELEASE)
   activate Ledger
-  note right of Ledger
+  note over WalletService, Ledger
     Atomically, in ONE database transaction
     (row-level wallet lock):
     1. Check that HOLD exists.
@@ -131,11 +129,11 @@ alt [payment.state == Failed]
     end note
 
     ' ---- audit (FR-25: who, when, why) ----
-    PaymentService -> AuditLog : record(actor_id = null (system), action = PAYMENT_REFUNDED,\nentity_type = "Payment", entity_id, reason = failure_reason)
+    PaymentService -> AuditLog : record(actor_id = null (system), action = HOLD_RELEASE,\nentity_type = "Payment", entity_id, ledger_entry_ids, reason = failure_reason)
     note right of AuditLog
-      Recorded once, tied to the successful
-      Failed -> Refunded transition. Rejected duplicate
-      retries never reach this point.
+      Records both HOLD_RELEASE ledger entries and the
+      Failed -> Refunded transition with who, when and why.
+      Rejected duplicate retries do not create another entry.
     end note
 
     ' ---- notification (FR-22: SMS and push on failure) ----
@@ -160,10 +158,16 @@ alt [payment.state == Failed]
 
     ' PUSH is independent of SMS
     NotificationService -> MobileApp : send PUSH (payment failed, funds returned)
-    note right of MobileApp
+    alt PUSH delivered
+      MobileApp --> NotificationService : delivered
+      NotificationService -> NotificationService : PUSH status = SENT
+    else PUSH delivery failed
+      NotificationService -> NotificationService : PUSH status = UNDELIVERED\n(the Refunded payment is not affected)
+    end
+    note right of NotificationService
       Push is independent of SMS: an SMS failure does not
-      stop the push. A failed push is retried by the same
-      rule and never affects the Refunded payment.
+      stop the push. Notification failures never change the
+      Refunded payment.
     end note
 
   else Hold release failed
@@ -175,13 +179,13 @@ alt [payment.state == Failed]
     end note
   end
 
-else [payment.state == Unknown]
+else Payment state is Unknown
   note over PaymentService, WalletService #FFF3CD
     Refund steps are skipped: no release, no Refunded.
     Money stays HELD until a definitive outcome.
   end note
 
-else [payment.state == Completed]
+else Payment state is Completed
   note over PaymentService, WalletService
     Not a failure: no refund. (FR-27 refund of a completed
     payment is a separate workflow, not part of this diagram.)
