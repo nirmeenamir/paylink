@@ -1,4 +1,252 @@
-# User Stories FR-15 to FR-28
+
+## Problem Summary
+
+PayLink is a digital payment company in Egypt that allows customers to pay their utility bills, such as electricity, water, mobile, and internet bills, through a mobile application or authorized agents. It aims to make bill payments easier and faster without the need to visit utility offices.
+
+The main challenge is building a reliable backend that handles customers' money accurately and processes payments correctly. The system must deal with different biller systems, prevent duplicate payments, and handle failures without losing or incorrectly charging customers' money.
+
+The goal of this project is to design and build a reliable, modular, and extensible backend for PayLink. The system should support secure wallet operations, accurate bill payments, and future expansion to new billers while maintaining correct financial records.
+
+## Stakeholders
+
+**1. Customers**
+
+People who use PayLink to pay their utility bills through the mobile application or agents. They need accurate payments, correct charges, and transaction receipts.
+
+**2. Agents**
+
+Small shop owners who use PayLink terminals to make bill payments on behalf of customers and earn commissions on transactions.
+
+**3. Admins**
+
+PayLink employees responsible for managing billers and services, updating fees and transaction limits, and viewing daily transaction totals.
+
+**4. Support Employees**
+
+PayLink staff responsible for searching payments by reference, reviewing payment history, blocking and unblocking accounts, and reviewing reconciliation differences.
+
+**5. Billers**
+
+Utility companies, such as electricity, water, mobile, and internet providers, that issue bills and receive payments through PayLink. They need to receive payments quickly and correctly.
+
+**6. Regulatory Authorities**
+
+Authorities that may oversee PayLink's financial activities and become involved if customers are incorrectly charged or financial issues occur.
+
+
+# User Stories FR-1 to FR-28
+
+
+**US-1 (FR-1): Register Customer**
+
+**User Story:**
+
+As a new customer, I want to register a PayLink account, so that I can use PayLink services.
+
+**Acceptance Criteria:**
+
+1. Given I am a new customer, When I submit valid registration details, Then my customer account and an associated wallet are created with a basic verification level.
+
+**Priority:** Must
+
+---
+
+**US-2 (FR-2): Upgrade to Verified**
+
+**User Story:**
+
+As an admin, I want to upgrade a basic-level customer to verified, so that the customer can perform transactions with higher limits.
+
+**Acceptance Criteria:**
+
+1. Given I have a basic verification level, When my account is successfully upgraded, Then my verification level changes to verified and my daily payment limit increases to 30,000 EGP.
+
+**Priority:** Should
+
+---
+
+**US-3 (FR-3): View Wallet and History**
+
+**User Story:**
+
+As a customer, I want to view my wallet balance and transaction history, so that I can track my money and previous transactions.
+
+**Acceptance Criteria:**
+
+1. Given I have a wallet, When I view my wallet, Then the system displays my available balance, held balance, and transaction history.
+
+**Priority:** Must
+
+---
+
+**US-4 (FR-4): Top Up Wallet**
+
+**User Story:**
+
+As a customer, I want to top up my wallet using a simulated card or agent cash, so that I have money to pay bills.
+
+**Acceptance Criteria:**
+
+1. Given I have a wallet, When I successfully top up using a simulated card or agent cash, Then my available wallet balance increases by the top-up amount, a corresponding ledger entry is created, and the transaction appears in my transaction history.
+
+**Priority:** Must
+
+---
+
+**US-5 (FR-5): Ledger-Based Balance Management**
+
+**User Story:**
+
+As the system, I want to record every wallet balance change in the ledger, so that wallet balances remain accurate and traceable.
+
+**Acceptance Criteria:**
+
+1. Given a wallet balance changes, When the change is successfully processed, Then a corresponding ledger entry is created.
+2. Given a wallet balance is requested, When the system calculates it, Then the balance is calculated from ledger entries rather than being directly overwritten.
+
+**Priority:** Must
+
+---
+
+**US-6 (FR-6): Manage Billers and Services**
+
+**User Story:**
+
+As an admin, I want to add, edit, and disable billers and services, so that I can control which services are available to customers.
+
+**Acceptance Criteria:**
+
+1. Given I am an admin, When I add or edit a biller or service with valid details, Then the change is saved.
+2. Given a biller or service is active, When an admin disables it, Then it is marked as disabled and is no longer available for new customer payments.
+
+**Priority:** Must
+
+---
+
+**US-7 (FR-7): View Billers and Required Fields**
+
+**User Story:**
+
+As a customer, I want to see the list of billers and the input fields each one requires, so that I know what to enter before paying.
+
+**Acceptance Criteria:**
+
+1. Given I open the biller list, When the list is displayed, Then I see the active billers and their services.
+2. Given I select a service, When its details open, Then I see the required fields (for example, meter number or phone number).
+
+**Priority:** Must
+
+---
+
+**US-8 (FR-8): Bill Inquiry**
+
+**User Story:**
+
+As a customer, I want to run a bill inquiry and see the amount, fee, and total, so that I know exactly what I will pay before confirming the payment.
+
+**Acceptance Criteria:**
+
+1. Given I enter valid required fields for a service, When I run a bill inquiry, Then I see the bill amount, the service fee, and the total amount to be paid.
+2. Given the bill amount and service fee are displayed, When the inquiry result is calculated, Then the total amount equals the bill amount plus the service fee.
+
+**Priority:** Must
+
+---
+
+**US-9 (FR-9): Pay a Bill**
+
+**User Story:**
+
+As a customer, I want to pay a bill using my wallet, so that I can pay my bills without visiting the biller's office.
+
+**Acceptance Criteria:**
+
+1. Given I have sufficient available funds, When I confirm the bill payment, Then the payment request is submitted to the biller using my wallet.
+2. Given I do not have sufficient available funds, When I confirm the bill payment, Then the payment is rejected with a clear reason and its state is Rejected.
+3. Given the biller confirms the payment, When the payment completes, Then the held amount becomes a final charge and the payment state is Completed.
+
+**Priority:** Must
+
+---
+
+**US-10 (FR-10): Idempotent Requests**
+
+**User Story:**
+
+As a customer, I want PayLink to recognize repeated payment requests, so that I am not charged twice if I retry a request due to a slow network.
+
+**Acceptance Criteria:**
+
+1. Given a payment request has already been processed with an idempotency key, When the same request is submitted again with the same key, Then the system returns the original result.
+2. Given the same payment request is submitted multiple times with the same key, When the requests are processed, Then only one payment is executed and only one charge is made.
+
+**Priority:** Must
+
+---
+
+**US-11 (FR-11): Payment Life Cycle**
+
+**User Story:**
+
+As the system, I want to enforce the defined payment life cycle, so that every payment follows valid state transitions.
+
+**Acceptance Criteria:**
+
+1. Given a payment exists, When its state changes, Then it must be in exactly one state at any time.
+2. Given a payment is in a specific state, When an invalid state transition is requested, Then the transition is rejected.
+3. Given a payment is in a specific state, When a valid transition defined in the payment life cycle is requested, Then the system accepts the transition.
+4. Given a payment is in Completed, Rejected, or Refunded state, When any further state transition is requested, Then the transition is rejected.
+
+**Priority:** Must
+
+---
+
+**US-12 (FR-12): Hold and Release Funds**
+
+**User Story:**
+
+As a customer, I want my money to be held before the biller is called and released if the payment fails, so that I do not lose money on a failed payment.
+
+**Acceptance Criteria:**
+
+1. Given the fraud checks pass and I have sufficient available funds, When a payment is initiated, Then the total amount moves from my available balance to my held balance before the biller is called.
+2. Given a payment is confirmed as Failed, When the failure is processed, Then the held amount is released back to my available balance and the payment transitions to Refunded.
+
+**Priority:** Must
+
+---
+
+**US-13 (FR-13): Timeout and Retry**
+
+**User Story:**
+
+As a customer, I want a payment that times out to be handled safely, so that I am neither charged incorrectly nor refunded too early.
+
+**Acceptance Criteria:**
+
+1. Given a live biller does not respond within 10 seconds, When the timeout occurs, Then the payment becomes Unknown, I am informed that it is still being processed, and my money remains held.
+2. Given a payment is in the Unknown state, When the retry rules run, Then the system re-queries the biller's payment status up to 3 times, after 1, 5, and 15 minutes.
+3. Given a payment is in the Unknown state, When the biller has not confirmed whether the payment succeeded or failed, Then the held amount is not automatically released.
+
+**Priority:** Must
+
+---
+
+**US-14 (FR-14): Asynchronous Callbacks**
+
+**User Story:**
+
+As the system, I want to receive and process asynchronous callbacks from TopUpNet while ignoring duplicates, so that payment statuses are updated correctly without duplicate processing.
+
+**Acceptance Criteria:**
+
+1. Given a payment is awaiting a callback, When TopUpNet sends a valid success or failed callback, Then the system updates the payment according to the defined payment life cycle.
+2. Given a callback has already been processed, When TopUpNet sends the same callback again, Then the duplicate is ignored and logged, and the payment is not processed twice.
+
+**Priority:** Must
+
+---
+
 
 **US-15 (FR-15): Support Three Billers with Different Formats**
 
@@ -225,15 +473,16 @@ As an admin, I want to see daily totals, so that I can follow business performan
 
 ---
 
-## Ambiguities and Decisions (US-15 to US-28)
+## AI-Identified Ambiguities and Proposed Team Interpretations
 
-- **A1:** In FR-17, whose wallet is charged when an agent pays? **Decision:** The customer's wallet is charged; the agent only earns the commission.
-- **A2:** In FR-18, does the daily limit count the amount or the total with fee? **Decision:** It counts the bill amount; Rejected and Failed payments do not count.
-- **A3:** In FR-19, does a Rejected payment count toward the velocity limit? **Decision:** Yes, every submitted attempt counts.
-- **A4:** In FR-27, is the service fee refunded and is the agent commission reversed? **Decision:** The full total is refunded and the commission is reversed.
-- **A5:** In FR-24, which payments see the new fee values? **Decision:** Only payments whose bill inquiry happens after the change.
-- **A6:** In FR-26, are Unknown payments resolved by the settlement file? **Decision:** Yes (brief section 2.5); all other differences are only flagged.
-- **A7:** In FR-27, is a separate table for refund requests needed? Neither the brief nor the class diagram lists one. **Decision:** Open: the team must decide before the database design is fixed (add a table for refund requests or reuse existing tables).
+| Question | Proposed Interpretation (Not Explicitly Stated in the Brief) | Unresolved Ambiguity for TA |
+|---|---|---|
+| **Q1. Which wallet is debited when an agent pays on behalf of a customer? (FR-17)** | The customer's wallet is assumed to be debited, while the agent receives the commission separately. | The brief does not specify whose wallet funds the payment or whether the agent collects cash from the customer. |
+| **Q2. Are partial bill payments allowed? (FR-8, FR-9)** | We propose requiring the full bill amount for bill payments. TopUpNet is treated separately as a mobile top-up based on a specified top-up amount. | The brief does not explicitly confirm whether ElectroCo, AquaCo, or NetCo accept partial payments, or who determines the TopUpNet amount. |
+| **Q3. How should refunds of Completed payments work? (FR-27)** | We propose handling them through a separate refund request and approval process without changing the original Completed state. A full refund and commission reversal could also be considered. | The brief does not define the refund lifecycle for completed payments, whether fees and commissions are reversed, or how refund requests are stored. |
+| **Q4. How are asynchronous payments and Unknown payments handled? (FR-14, FR-26)** | A TopUpNet payment remains in `SentToBiller` after acceptance until its callback arrives. Settlement files can help resolve Unknown payments, as described in the payment lifecycle. | The brief does not clarify whether the 10-second timeout and retry rules apply to TopUpNet, or how long to wait for a missing callback. |
+| **Q5. How are daily limits and velocity limits calculated? (FR-18, FR-19)** | We propose counting pending payments toward the daily limit and counting every submitted payment attempt, including Rejected attempts, toward the velocity limit. | The brief does not clarify whether daily limits use the bill amount or total including fees, whether top-ups follow the same limits, or whether the daily limit uses a calendar day or rolling 24 hours. |
+| **Q6. Who performs customer verification upgrades, and when do fee changes apply? (FR-2, FR-24)** | We propose that an Admin performs verification upgrades and that new fees apply to inquiries made after the fee update. | The brief does not specify who performs the upgrade, what verification is required, or explicitly define when updated fees take effect. |
 
 ------------------------------------------------------------------------------------------------------------
 

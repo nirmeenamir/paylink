@@ -1,0 +1,101 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam defaultFontSize 12
+skinparam nodesep 15
+skinparam ranksep 40
+skinparam usecase {
+  BackgroundColor White
+  BorderColor #333333
+}
+skinparam rectangle {
+  BorderColor #000000
+  BackgroundColor White
+}
+title PayLink System - Use Case Diagram
+
+actor "Customer" as Customer
+actor "Agent" as Agent
+actor "Admin" as Admin
+actor "Support" as Support
+actor "Biller\n(ElectroCo, AquaCo,\nTopUpNet, NetCo optional)" as Biller
+actor "SmsProvider" as SmsProvider
+
+rectangle "PayLink System" {
+  ' accounts_wallet
+  usecase "RegisterCustomer" as UC_Register
+  usecase "UpgradeVerification" as UC_Upgrade
+  usecase "ViewWallet" as UC_ViewWallet
+  usecase "TopUpWallet" as UC_TopUp
+  usecase "BlockAccount" as UC_Block
+  usecase "UnblockAccount" as UC_Unblock
+
+  ' biller_catalog
+  usecase "ManageBillers" as UC_ManageBillers
+  usecase "ViewBillers" as UC_ViewBillers
+
+  ' payment_processing
+  usecase "InquireBill" as UC_Inquire
+  usecase "PayBill" as UC_PayBill
+  usecase "PayBillAsAgent" as UC_PayAsAgent
+  usecase "SearchPayment" as UC_Search
+  usecase "RequestRefund" as UC_RequestRefund
+  usecase "ApproveRefund" as UC_ApproveRefund
+
+  ' fraud_checks
+  usecase "CheckFraud" as UC_CheckFraud
+
+  ' biller_integration (internal)
+  usecase "SendPaymentToBiller" as UC_Send
+  usecase "RequeryUnknownPayment" as UC_Requery
+  usecase "ReceiveBillerCallback" as UC_Callback
+  usecase "ReceiveSettlementFile" as UC_Settlement
+
+  ' notifications
+  usecase "SendNotification" as UC_Notify
+
+  ' reconciliation and administration
+  usecase "ViewReconciliationReport" as UC_Recon
+  usecase "EditFeesAndLimits" as UC_EditFees
+  usecase "ViewDailyTotals" as UC_Totals
+}
+
+Customer -- UC_Register
+Customer -- UC_ViewWallet
+Customer -- UC_TopUp
+Customer -- UC_ViewBillers
+Customer -- UC_Inquire
+Customer -- UC_PayBill
+Customer -- UC_RequestRefund
+
+Agent -- UC_TopUp
+Agent -- UC_Inquire
+Agent -- UC_PayAsAgent
+
+Admin -- UC_Upgrade
+Admin -- UC_ManageBillers
+Admin -- UC_EditFees
+Admin -- UC_Totals
+Admin -- UC_Recon
+
+Support -- UC_Upgrade
+Support -- UC_Block
+Support -- UC_Unblock
+Support -- UC_Search
+Support -- UC_ApproveRefund
+Support -- UC_Recon
+
+UC_Inquire -- Biller
+UC_Send -- Biller
+UC_Requery -- Biller
+UC_Callback -- Biller
+UC_Settlement -- Biller
+UC_Notify -- SmsProvider
+
+UC_PayAsAgent --|> UC_PayBill
+UC_PayBill ..> UC_CheckFraud : <<include>>
+UC_PayBill ..> UC_Send : <<include>>
+UC_PayBill ..> UC_Notify : <<include>>
+UC_Requery ..> UC_Send : <<extend>>
+UC_Recon ..> UC_Settlement : <<include>>
+@enduml
