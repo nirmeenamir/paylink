@@ -1,0 +1,191 @@
+@startuml PayLink_Refund_Failed_Payment_Sequence
+' PayLink — Phase 1 Sequence Diagram: "refund a failed payment"
+' Source: Student Brief §2.4-§2.7 + Team Naming Dictionary §06, §07, §08, §10, §11
+' Participants: ONLY names from Dictionary §07, in the same relative order.
+' Push notifications are sent by NotificationService (no extra PushProvider).
+' Money: Decimal (EGP). Event names (snake_case) = Dictionary §06.
+' Team proposals NOT yet in the Dictionary (to be approved via change control):
+'   failure_reason values (BILLER_REFUSED, NOT_FOUND_AT_BILLER),
+'   audit actions (PAYMENT_REFUNDED, HOLD_RELEASE_FAILED),
+'   Ledger result codes (HOLD_NOT_FOUND), method name release_hold_atomic.
+
+title PayLink — Sequence Diagram: Refund a Failed Payment
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+skinparam noteFontSize 11
+
+participant MobileApp
+participant PaymentService
+participant WalletService
+participant Ledger
+participant BillerAdapter
+participant MockBiller
+participant NotificationService
+participant SmsProvider
+participant AuditLog
+
+note over PaymentService
+  Precondition: payment is FundsHeld and the money is HELD
+  (hold already done: HOLD entries in the ledger).
+  Happy path (biller confirms -> Completed) is in the "pay a bill" diagram.
+end note
+
+PaymentService -> PaymentService : transition("request_sent")\nFundsHeld -> SentToBiller
+PaymentService -> BillerAdapter : send_payment(payment)
+BillerAdapter -> MockBiller : payment request (unique reference)
+
+alt Biller refuses (e.g. AquaCo returns an error code)
+  MockBiller --> BillerAdapter : refused + error code
+  BillerAdapter --> PaymentService : BillerResult(refused, error code)
+  PaymentService -> PaymentService : transition("biller_refused")\nSentToBiller -> Failed\nfailure_reason = "BILLER_REFUSED: [error_code]"\n(PaymentStatusHistory written)
+
+else Live biller (ElectroCo / AquaCo): no answer within biller_timeout_seconds (10 s)
+  PaymentService -> PaymentService : transition("timeout")\nSentToBiller -> Unknown
+  note over PaymentService, Ledger #FFF3CD
+    Payment is Unknown: NO refund. The money stays HELD
+    until the outcome is resolved. Customer is told
+    the payment is being processed.
+    (TopUpNet is asynchronous and NetCo is batch: they
+    follow their own flow, not this 10 s timeout.)
+  end note
+
+  loop up to 3 re-queries (after 1, 5 and 15 minutes), until a definitive result
+    PaymentService -> BillerAdapter : query_payment(reference)
+    BillerAdapter -> MockBiller : status request
+    MockBiller --> BillerAdapter : status
+    BillerAdapter --> PaymentService : BillerResult
+  end
+
+  alt Biller later confirms (callback, re-query or settlement file)
+    PaymentService -> PaymentService : transition("late_confirmation")\nUnknown -> Completed
+    note right of PaymentService
+      Not a failure: no refund.
+      Hold becomes a final charge ("pay a bill" diagram).
+    end note
+
+  else Biller later refuses (callback or re-query)
+    PaymentService -> PaymentService : transition("late_refusal_or_not_found")\nUnknown -> Failed\nfailure_reason = "BILLER_REFUSED: [error_code]"
+
+  else Reconciliation finds no payment at the biller
+    PaymentService -> PaymentService : transition("late_refusal_or_not_found")\nUnknown -> Failed\nfailure_reason = "NOT_FOUND_AT_BILLER: not in settlement file"
+
+  else Still no definitive answer after the 3 re-queries
+    note over PaymentService
+      Payment stays Unknown and waits for the nightly
+      reconciliation. Money stays HELD. NO refund.
+    end note
+  end
+end
+
+alt [payment.state == Failed]
+  ' ---- release the hold (release exactly once) ----
+  PaymentService -> WalletService : release(total_amount, payment)
+  activate WalletService
+
+  WalletService -> Ledger : release_hold_atomic(payment_id, total_amount)
+  activate Ledger
+  note right of Ledger
+    Atomically, in ONE database transaction
+    (row-level wallet lock):
+    1. Check that HOLD exists.
+    2. Check that HOLD_RELEASE does not exist yet.
+    3. Insert both HOLD_RELEASE entries:
+       HELD -total_amount
+       AVAILABLE +total_amount
+    Both succeed or both roll back.
+    Concurrent duplicate requests must not
+    release the money twice.
+  end note
+
+  alt HOLD released successfully (first execution)
+    Ledger --> WalletService : release successful
+    WalletService --> PaymentService : hold released\n(available_balance restored, held_balance reduced)
+
+  else HOLD_RELEASE already exists (retry or duplicate request)
+    Ledger --> WalletService : already released
+    note over WalletService, Ledger
+      Idempotent no-op: no new ledger entries.
+      The money is never returned twice.
+    end note
+    WalletService --> PaymentService : already released (no change)
+
+  else HOLD entry does not exist
+    Ledger --> WalletService : HOLD_NOT_FOUND
+    note over WalletService, Ledger
+      Invariant violation: do not release funds
+      and do not mark the payment as Refunded.
+    end note
+    WalletService --> PaymentService : release failed (HOLD_NOT_FOUND)
+  end
+  deactivate Ledger
+  deactivate WalletService
+
+  alt Hold release successful or already released
+    PaymentService -> PaymentService : transition("hold_released")\nFailed -> Refunded (final)
+    note right of PaymentService
+      transition() is allowed only from Failed.
+      A repeated call on Refunded is rejected.
+    end note
+
+    ' ---- audit (FR-25: who, when, why) ----
+    PaymentService -> AuditLog : record(actor_id = null (system), action = PAYMENT_REFUNDED,\nentity_type = "Payment", entity_id, reason = failure_reason)
+    note right of AuditLog
+      Recorded once, tied to the successful
+      Failed -> Refunded transition. Rejected duplicate
+      retries never reach this point.
+    end note
+
+    ' ---- notification (FR-22: SMS and push on failure) ----
+    PaymentService -> NotificationService : notify customer (failure template, failure_reason)
+
+    ' SMS with retries (notification_max_retries = 3)
+    NotificationService -> SmsProvider : send SMS (clear failure reason)
+    alt SMS delivered
+      SmsProvider --> NotificationService : delivered
+      NotificationService -> NotificationService : SMS status = SENT
+    else SMS provider down
+      loop up to 3 retries (notification_max_retries), stop at first success
+        NotificationService -> SmsProvider : retry SMS
+        SmsProvider --> NotificationService : delivered / failed
+      end
+      alt delivered on a retry
+        NotificationService -> NotificationService : SMS status = SENT
+      else all 3 retries failed
+        NotificationService -> NotificationService : SMS status = UNDELIVERED\n(the Refunded payment is not affected)
+      end
+    end
+
+    ' PUSH is independent of SMS
+    NotificationService -> MobileApp : send PUSH (payment failed, funds returned)
+    note right of MobileApp
+      Push is independent of SMS: an SMS failure does not
+      stop the push. A failed push is retried by the same
+      rule and never affects the Refunded payment.
+    end note
+
+  else Hold release failed
+    PaymentService -> AuditLog : record(actor_id = null (system), action = HOLD_RELEASE_FAILED,\nentity_type = "Payment", entity_id, reason = "HOLD_NOT_FOUND")
+    note over PaymentService
+      Payment remains Failed.
+      Do not send a refund-success notification.
+      Investigate the missing HOLD entry.
+    end note
+  end
+
+else [payment.state == Unknown]
+  note over PaymentService, WalletService #FFF3CD
+    Refund steps are skipped: no release, no Refunded.
+    Money stays HELD until a definitive outcome.
+  end note
+
+else [payment.state == Completed]
+  note over PaymentService, WalletService
+    Not a failure: no refund. (FR-27 refund of a completed
+    payment is a separate workflow, not part of this diagram.)
+  end note
+end
+
+@enduml
