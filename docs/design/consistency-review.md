@@ -3,14 +3,15 @@ id: consistency-review
 aliases: []
 tags: []
 ---
-# PayLink — Class, ER & Sequence Diagram Consistency Review
+# PayLink — Class, ER, Use Case & Sequence Diagram Consistency Review
 
 **Phase 1 · Design**  
-**Sources:** `docs/design/class.puml`, `docs/design/er.puml`, `docs/design/state.puml`, `docs/design/sequence-payment.puml`, `docs/design/sequence-refund.puml`, `PayLink_Team_Naming_Dictionary_FINAL.md` (§03–§07, §10), Student Brief §2.2–§2.7.
+**Sources:** `docs/design/class.puml`, `docs/design/er.puml`, `docs/design/usecase.puml`, `docs/design/state.puml`, `docs/design/sequence-payment.puml`, `docs/design/sequence-refund.puml`, `PayLink_Team_Naming_Dictionary_FINAL.md` (§01–§07, §10), Student Brief §2.2–§2.7.  
+**Supplementary:** `docs/design/domain-class.puml` (simplified Phase-1 class view for TA marking; `class.puml` is the detailed implementation model used for schema checks).
 
 ## 1. Purpose and method
 
-This review checks that the logical domain model (class diagram), the physical data model (ER diagram) and the two behaviour models (Pay Bill and Refund Failed Payment sequences) describe the same system. The diagrams were compared name-by-name and field-by-field. Dimensions verified:
+This review checks that the logical domain model (class diagram), the physical data model (ER diagram), the use-case model and the two behaviour models (Pay Bill and Refund Failed Payment sequences) describe the same system. The diagrams were compared name-by-name and field-by-field. Dimensions verified:
 
 1. State / enum names
 2. Classes ↔ tables
@@ -20,8 +21,9 @@ This review checks that the logical domain model (class diagram), the physical d
 6. Sequence lifelines ↔ model elements (actor, service, external system, persisted class)
 7. Sequence states / events ↔ `state.puml` / Dictionary §06
 8. Sequence ledger writes ↔ `LedgerEntry` fields and buckets
+9. Use-case names, actors and relationships ↔ Dictionary §01–§02 and requirements FR-1–FR-28
 
-All PlantUML sources were rendered to confirm they are valid.
+All six canonical PlantUML sources were rendered to confirm they are valid; the supplementary `domain-class.puml` also renders.
 
 ## 2. Result summary
 
@@ -35,7 +37,12 @@ All PlantUML sources were rendered to confirm they are valid.
 | Sequence lifelines ↔ class/ER elements | Match, intentional service/external mappings documented (§9) |
 | Pay Bill sequence states/events | Match `state.puml` / Dictionary §06 (§10) |
 | Refund sequence states/events | Match `state.puml` / Dictionary §06 (§11) |
-| **Verdict** | **PASS** — only intentional mappings remain (see §8, §9) |
+| Canonical use cases | 18/18 present with exact names (§12) |
+| Use-case actors | 6/6 mapped; human actors are `User` roles (§12) |
+| Use-case relationships | Match Dictionary §02 after removing non-canonical internal use cases (§12) |
+| Use-case ↔ model / sequence / FR mapping | Documented (§12) |
+| Supplementary simplified class view | `domain-class.puml` intentionally simplified for TA; `class.puml` remains the detailed implementation model (§8) |
+| **Verdict** | **PASS** — only intentional mappings remain (see §8, §9, §12) |
 
 ## 3. State and enum name verification
 
@@ -186,6 +193,8 @@ Balances are never overwritten directly; they are always the sum of ledger entri
 | `AuditLog.record`, `Ledger.*_atomic`, `PaymentService.transition` | not listed as class methods | n/a | Service-layer behaviour over the persisted model |
 | Fee income ledger entry | `LedgerEntry` (`FEE_INCOME`) | `ledger_entries.wallet_id` NOT NULL | Recorded as HELD −fee on the customer wallet, so no revenue-wallet table is needed |
 
+**Simplified class view for TA marking:** `docs/design/domain-class.puml` is retained as the simpler Phase-1 class view requested by the TA. It intentionally omits implementation details (idempotency records, audit log, fraud/state/adapter classes, foreign keys and service-layer methods). `class.puml` remains the detailed implementation model used for the field-level and schema-level checks in this review.
+
 ## 9. Sequence review method and lifeline mapping
 
 Both sequence sources were read line-by-line, and every lifeline, message, state/event, field, enum value and ledger write was checked against `class.puml`, `er.puml`, `state.puml` and the dictionary. Rules applied:
@@ -313,7 +322,106 @@ No `Unknown → Refunded` transition appears. `late_confirmation` / `late_refusa
 3. Documented that release uniqueness is an application invariant because the ER has no ledger constraint (Phase 2 recommendation: partial unique index on `(payment_id, entry_type)` for `HOLD_RELEASE`).
 4. Noted that no commission is created for a Failed/Rejected payment (US-17).
 
-## 12. Sign-off checklist
+**Use-case boundary:** this sequence models the automatic `Failed → Refunded` hold release (FR-12 / FR-13), not the `RequestRefund` use case. `RequestRefund` and `ApproveRefund` cover refunds of completed payments (FR-27) and are intentionally not represented by this sequence.
+
+## 12. Use Case diagram verification
+
+**Source:** `docs/design/usecase.puml` (18 canonical use cases, 6 actors).
+
+### 12.1 Actors
+
+| Actor | Dictionary §01 role | Model mapping | Kind |
+|---|---|---|---|
+| `Customer` | Pays bills from own wallet | `User` role `CUSTOMER` | primary |
+| `Agent` | Pays on behalf of a customer and earns commission | `User` role `AGENT` | primary |
+| `Admin` | Manages billers, fees, limits and daily totals | `User` role `ADMIN` | primary |
+| `Support` | Searches payments, blocks accounts, approves refunds | `User` role `SUPPORT` | primary |
+| `Biller` | ElectroCo, AquaCo, TopUpNet; NetCo optional | External biller systems / `Biller`, `BillerService`, adapters | supporting / external |
+| `SmsProvider` | SMS delivery | External SMS gateway / `NotificationService` | supporting / external |
+
+The four human actors are roles of `User`, not separate persisted classes; the use-case diagram shows them as external user roles, matching Dictionary §01 and §11.
+
+### 12.2 Canonical use case coverage (18/18)
+
+| Use case | Primary actor(s) | Status |
+|---|---|---|
+| `RegisterCustomer` | Customer | Present / match |
+| `UpgradeVerification` | Admin, Support | Present / match |
+| `TopUpWallet` | Customer, Agent | Present / match |
+| `ViewWallet` | Customer | Present / match |
+| `ViewBillers` | Customer | Present / match |
+| `InquireBill` | Customer, Agent | Present / match |
+| `PayBill` | Customer | Present / match |
+| `PayBillAsAgent` | Agent | Present / match |
+| `CheckFraud` | Included by `PayBill` and `PayBillAsAgent` | Present / match |
+| `RequestRefund` | Customer | Present / match |
+| `ApproveRefund` | Support | Present / match |
+| `ManageBillers` | Admin | Present / match |
+| `EditFeesAndLimits` | Admin | Present / match |
+| `SearchPayment` | Support | Present / match |
+| `BlockAccount` | Support | Present / match |
+| `UnblockAccount` | Support | Present / match |
+| `ViewReconciliationReport` | Support, Admin | Present / match |
+| `ViewDailyTotals` | Admin | Present / match |
+
+### 12.3 Non-canonical use cases removed
+
+| Removed use case | Reason | Represented instead by |
+|---|---|---|
+| `SendPaymentToBiller` | Internal step, not a Dictionary §02 use case | `PayBill` / `PayBillAsAgent` ↔ Biller association; `sequence-payment` send step |
+| `RequeryUnknownPayment` | Internal retry / timeout rule | `sequence-payment` and `sequence-refund` requery paths |
+| `ReceiveBillerCallback` | Internal integration step | `sequence-payment` `BillerAdapter.handle_callback` |
+| `ReceiveSettlementFile` | Internal reconciliation input | `ViewReconciliationReport` ↔ Biller; `settlement_records` / reconciliation tables |
+| `SendNotification` | Notification is a supporting-actor interaction, not a use case | `Notification` table; `SmsProvider` supporting association on `PayBill` / `PayBillAsAgent` (FR-22 / FR-23) |
+
+### 12.4 Relationship verification
+
+| Relationship | Type | Status |
+|---|---|---|
+| `PayBill` → `CheckFraud` | `<<include>>` | Match Dictionary §02 |
+| `PayBillAsAgent` → `CheckFraud` | `<<include>>` | Match; explicit relationship replaces generalization |
+| `InquireBill` ↔ Biller | association | Match |
+| `PayBill` ↔ Biller | association | Match Dictionary §02 ("interacts with Biller") |
+| `PayBillAsAgent` ↔ Biller | association | Match Dictionary §02 ("interacts with Biller") |
+| `ViewReconciliationReport` ↔ Biller | association | Match settlement-file input (FR-26) |
+| `PayBill` ↔ `SmsProvider` | association | Supporting actor for notifications (FR-22) |
+| `PayBillAsAgent` ↔ `SmsProvider` | association | Supporting actor for notifications (FR-22 / FR-23) |
+| `RequestRefund` | independent use case | Match; no `<<extend>>` from `PayBill` |
+| `ApproveRefund` | Support use case | Match |
+| `CheckFraud` | included use case | Match; not an actor |
+
+### 12.5 Cross-diagram / FR mapping
+
+| Use case(s) | Model elements | Sequence / FR |
+|---|---|---|
+| `RegisterCustomer`, `UpgradeVerification` | `User`, `VerificationLevel`, `AuditLog` | FR-1, FR-2 |
+| `TopUpWallet`, `ViewWallet` | `Wallet`, `LedgerEntry`, `User` | FR-3–FR-5 |
+| `ViewBillers`, `ManageBillers` | `Biller`, `BillerService`, `ServiceField` | FR-6, FR-7 |
+| `InquireBill` | `BillerAdapter.inquire_bill`, `BillerService`, `ServiceField`, `FeeRule` / `LimitConfig` | FR-8, FR-16; inquiry step of `sequence-payment` |
+| `PayBill`, `PayBillAsAgent` | `Payment`, `PaymentStatusHistory`, `IdempotencyRecord`, `Wallet` / `LedgerEntry`, `FeeRule` / `LimitConfig`, `FraudChain`, `Commission`, `Notification`, `AuditLog` | FR-9–FR-19, FR-22, FR-23, FR-25; `sequence-payment` |
+| `CheckFraud` | `FraudChain`, `FraudRule` subclasses | FR-18, FR-19; `sequence-payment` |
+| `RequestRefund`, `ApproveRefund` | `Payment` (`COMPLETED`), `AuditLog` | FR-27; not represented by `sequence-refund` |
+| `SearchPayment` | `Payment`, `PaymentStatusHistory` | FR-20 |
+| `BlockAccount`, `UnblockAccount` | `User.is_blocked` / `blocked_until`, `AuditLog` | FR-21 |
+| `ViewReconciliationReport` | `SettlementRecord`, `ReconciliationReport`, `ReconciliationDifference`, `Biller` | FR-26 |
+| `EditFeesAndLimits` | `FeeRule`, `LimitConfig` | FR-24 |
+| `ViewDailyTotals` | `Payment`, `Commission`, `FeeRule` | FR-28 |
+
+### 12.6 Use-case boundary notes
+
+- `InquireBill` remains a separate canonical use case (FR-8); `sequence-payment` composes it as the first step of the pay flow. No `<<include>>` relationship is asserted in the use-case diagram.
+- `RequestRefund` / `ApproveRefund` are independent of the automatic failed-payment release; `sequence-refund` covers the latter (FR-12 / FR-13), not FR-27.
+- Notifications are supporting-actor interactions; `SendNotification` is not a use case.
+
+### 12.7 Fixes applied
+
+1. Removed five non-canonical internal use cases.
+2. Replaced `PayBillAsAgent --|> PayBill` with explicit `<<include>> CheckFraud` and a Biller association.
+3. Added Biller associations for `PayBill`, `PayBillAsAgent` and `ViewReconciliationReport`; added `SmsProvider` supporting associations.
+4. Kept `RequestRefund` independent and added use-case boundary notes.
+5. Added a diagram name for consistency with the other PlantUML sources.
+
+## 13. Sign-off checklist
 
 - [x] State names verified (8 payment states + all enums) across diagrams.
 - [x] Every persisted class maps to a table and every table to a class (17/17).
@@ -326,13 +434,21 @@ No `Unknown → Refunded` transition appears. `late_confirmation` / `late_refusa
 - [x] Every field, enum value, table and ledger bucket used in either sequence exists in `class.puml` / `er.puml`.
 - [x] Every ledger write names its wallet and satisfies `ledger_entries.wallet_id` NOT NULL.
 - [x] Sequence ↔ model intentional mappings are documented (§8, §9).
-- [x] All five PlantUML sources render without errors.
-- [x] All remaining differences are intentional and listed in §8.
+- [x] All 18 Dictionary §02 use cases present with exact names; actor associations match.
+- [x] All 6 Dictionary §01 actors mapped; human actors shown as `User` roles.
+- [x] `PayBill` and `PayBillAsAgent` include `CheckFraud` and interact with Biller.
+- [x] `RequestRefund` is independent; no `<<extend>>` from `PayBill`.
+- [x] Non-canonical internal use cases removed; internal steps documented (§12).
+- [x] Use-case ↔ class / ER / sequence / FR mapping documented (§12).
+- [x] All six canonical PlantUML sources render without errors; the supplementary `domain-class.puml` also renders.
+- [x] All remaining differences are intentional and listed in §8 and §12.
 
-## 13. Reproduce
+## 14. Reproduce
 
 ```
-plantuml -tpdf docs/design/*.puml 
+plantuml -DPLANTUML_LIMIT_SIZE=16384 -tpdf docs/design/*.puml
 ```
+
+The wildcard includes the supplementary `domain-class.puml`; the canonical review set is `class.puml`, `er.puml`, `usecase.puml`, `state.puml`, `sequence-payment.puml` and `sequence-refund.puml`.
 
 
