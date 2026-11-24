@@ -1,0 +1,294 @@
+@startuml PayLink_ER_Diagram
+' PayLink — Phase 1 ER Diagram (persisted tables only)
+' Source of truth: docs/design/class.puml + Naming Dictionary §03-§05, §10
+' Enum strategy: Option B — native PostgreSQL enum types (no lookup tables).
+' BillerCode is deliberately a varchar on `billers` (dynamic billers, §10).
+
+title PayLink — ER Diagram (Phase 1)
+
+hide circle
+left to right direction
+skinparam shadowing false
+
+' ===================== accounts_wallet =====================
+
+entity "users" as users {
+  * id : uuid <<PK>>
+  --
+  * full_name : varchar(120)
+  * phone : varchar(20) <<UQ>>
+  * email : varchar(254)
+  * role : user_role = 'CUSTOMER'
+  * verification_level : verification_level = 'BASIC'
+  * is_blocked : boolean = false
+    blocked_until : timestamptz
+  * created_at : timestamptz = now()
+}
+
+entity "wallets" as wallets {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<UQ>> <<FK>>
+  * currency : char(3) = 'EGP'
+}
+
+entity "ledger_entries" as ledger_entries {
+  * id : uuid <<PK>>
+  --
+  * wallet_id : uuid <<FK>>
+    payment_id : uuid <<FK>>
+  * entry_type : ledger_entry_type
+  * bucket : ledger_bucket
+  * amount : decimal(18,2)
+    description : varchar(255)
+  * created_at : timestamptz = now()
+}
+
+' ===================== biller_catalog =====================
+
+entity "billers" as billers {
+  * id : uuid <<PK>>
+  --
+  * code : varchar(32) <<UQ>>
+  * name : varchar(120)
+  * is_active : boolean = true
+  * protocol : varchar(32)
+}
+
+entity "biller_services" as biller_services {
+  * id : uuid <<PK>>
+  --
+  * biller_id : uuid <<FK>>
+  * name : varchar(120)
+  * min_amount : decimal(18,2)
+  * max_amount : decimal(18,2)
+  * is_active : boolean = true
+}
+
+entity "service_fields" as service_fields {
+  * id : uuid <<PK>>
+  --
+  * service_id : uuid <<FK>>
+  * field_name : varchar(64)
+  * field_label : varchar(120)
+  * is_required : boolean = true
+}
+
+' ===================== payment_processing =====================
+
+entity "payments" as payments {
+  * id : uuid <<PK>>
+  --
+  * reference : varchar(64) <<UQ>>
+  * idempotency_key : varchar(128) <<UQ>>
+  * customer_id : uuid <<FK>>
+    agent_id : uuid <<FK>>
+  * service_id : uuid <<FK>>
+  * bill_reference : varchar(128)
+  * amount : decimal(18,2)
+  * fee_amount : decimal(18,2) = 0
+  * total_amount : decimal(18,2)
+  * state : payment_status = 'INITIATED'
+    biller_transaction_id : varchar(128)
+    failure_reason : varchar(255)
+  * created_at : timestamptz = now()
+  * updated_at : timestamptz = now()
+}
+
+entity "payment_status_history" as payment_status_history {
+  * id : uuid <<PK>>
+  --
+  * payment_id : uuid <<FK>>
+  * from_state : payment_status
+  * to_state : payment_status
+  * event : varchar(64)
+  * created_at : timestamptz = now()
+}
+
+entity "idempotency_records" as idempotency_records {
+  * id : uuid <<PK>>
+  --
+  * idempotency_key : varchar(128) <<UQ>>
+  * payment_id : uuid <<UQ>> <<FK>>
+  * response_snapshot : jsonb
+}
+
+' ===================== fees_commissions =====================
+
+entity "fee_rules" as fee_rules {
+  * id : uuid <<PK>>
+  --
+  * service_id : uuid <<FK>>
+  * fee_type : fee_type
+    fixed_amount : decimal(18,2)
+    percentage : decimal(5,2)
+    min_fee : decimal(18,2)
+    tier_threshold : decimal(18,2)
+    tier_low_fee : decimal(18,2)
+    tier_high_fee : decimal(18,2)
+    promo_start : date
+    promo_end : date
+}
+
+entity "limit_configs" as limit_configs {
+  * id : uuid <<PK>>
+  --
+  * verification_level : verification_level <<UQ>>
+  * daily_limit : decimal(18,2)
+  * min_payment : decimal(18,2)
+  * max_payment : decimal(18,2)
+}
+
+entity "commissions" as commissions {
+  * id : uuid <<PK>>
+  --
+  * payment_id : uuid <<UQ>> <<FK>>
+  * agent_id : uuid <<FK>>
+  * amount : decimal(18,2)
+  * rate : decimal(5,4)
+}
+
+' ===================== notifications =====================
+
+entity "notifications" as notifications {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK>>
+  * payment_id : uuid <<FK>>
+  * channel : notification_channel
+  * template : varchar(64)
+  * status : notification_status = 'PENDING'
+  * attempts : smallint = 0
+  * created_at : timestamptz = now()
+}
+
+' ===================== reconciliation =====================
+
+entity "settlement_records" as settlement_records {
+  * id : uuid <<PK>>
+  --
+  * biller_id : uuid <<FK>>
+  * biller_transaction_id : varchar(128)
+  * amount : decimal(18,2)
+  * settlement_date : date
+}
+
+entity "reconciliation_reports" as reconciliation_reports {
+  * id : uuid <<PK>>
+  --
+  * report_date : date
+  * matched_count : int = 0
+  * difference_count : int = 0
+}
+
+entity "reconciliation_differences" as reconciliation_differences {
+  * id : uuid <<PK>>
+  --
+  * report_id : uuid <<FK>>
+    payment_id : uuid <<FK>>
+    biller_transaction_id : varchar(128)
+  * difference_type : varchar(64)
+    details : text
+}
+
+' ===================== shared =====================
+
+entity "audit_logs" as audit_logs {
+  * id : uuid <<PK>>
+  --
+    actor_id : uuid <<FK>>
+  * action : varchar(64)
+  * entity_type : varchar(64)
+    entity_id : uuid
+    reason : varchar(255)
+  * created_at : timestamptz = now()
+}
+
+' ===================== Relationships (crow's foot) =====================
+
+users ||--|| wallets
+wallets ||--o{ ledger_entries
+
+billers ||--|{ biller_services
+biller_services ||--o{ service_fields
+biller_services ||--o{ fee_rules
+
+users |o--o{ payments : agent
+users ||--o{ payments : customer
+biller_services ||--o{ payments
+
+payments ||--o{ ledger_entries
+payments ||--o{ payment_status_history
+payments ||--|| idempotency_records
+payments ||--o| commissions
+
+payments ||--o{ notifications
+users ||--o{ notifications
+users ||--o{ commissions
+users ||--o{ audit_logs
+
+billers ||--o{ settlement_records
+reconciliation_reports ||--o{ reconciliation_differences
+payments ||--o{ reconciliation_differences
+
+' ===================== Notes =====================
+
+note as ENUMS
+  PostgreSQL enum types:
+  user_role: CUSTOMER, AGENT, ADMIN, SUPPORT
+  verification_level: BASIC, VERIFIED
+  ledger_entry_type: TOPUP, HOLD, HOLD_RELEASE, CHARGE,
+    FEE_INCOME, COMMISSION, REFUND
+  ledger_bucket: AVAILABLE, HELD
+  payment_status: INITIATED, FUNDS_HELD, SENT_TO_BILLER,
+    COMPLETED, FAILED, UNKNOWN, REJECTED, REFUNDED
+  fee_type: FIXED, PERCENTAGE, TIERED
+  notification_channel: SMS, EMAIL, PUSH
+  notification_status: PENDING, SENT, UNDELIVERED
+end note
+
+note as LEGEND
+  *        = NOT NULL (no marker = nullable)
+  <<PK>>   primary key
+  <<FK>>   foreign key
+  <<UQ>>   unique constraint
+  Crow's foot: || one,  |o zero-or-one,
+               o{ zero-or-many,  |{ one-or-many
+end note
+
+note bottom of wallets
+  available_balance and held_balance are DERIVED from
+  ledger_entries + bucket (AVAILABLE / HELD).
+  No balance columns are persisted.
+end note
+
+note bottom of payment_status_history
+  Creation is not a transition: the first row is the first
+  real transition out of INITIATED, so from_state is NOT NULL.
+end note
+
+note bottom of audit_logs
+  entity_id is polymorphic (no FK).
+  actor_id is nullable (system events); modelled as 1 -> 0..*.
+end note
+
+note as NULLABLE_FKS
+  System-related nullable FKs are modelled as 1 -> 0..*
+  per the dictionary:
+  ledger_entries.payment_id, audit_logs.actor_id,
+  reconciliation_differences.payment_id.
+  Business-optional ends keep their dictionary multiplicity:
+  users |o--o{ payments (agent), payments ||--o| commissions.
+end note
+
+note bottom of billers
+  code is a varchar, NOT an enum/lookup, so billers stay
+  dynamic and can be added without DDL (§10 / FR-6).
+end note
+
+note bottom of payments
+  users.email is intentionally non-unique (team to confirm);
+  only users.phone is unique.
+end note
+
+@enduml

@@ -408,7 +408,8 @@ note as UNIQUE_CONSTRAINTS
   UNIQUE constraints:
   users.phone; wallets.user_id; billers.code;
   payments.reference; payments.idempotency_key;
-  idempotency_records.idempotency_key; idempotency_records.payment_id
+  idempotency_records.idempotency_key; idempotency_records.payment_id;
+  limit_configs.verification_level; commissions.payment_id
 end note
 
 note as CONVENTIONS
