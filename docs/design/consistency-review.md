@@ -1,19 +1,27 @@
-# PayLink — Class Diagram ↔ ER Diagram Consistency Review
+---
+id: consistency-review
+aliases: []
+tags: []
+---
+# PayLink — Class, ER & Sequence Diagram Consistency Review
 
 **Phase 1 · Design**  
-**Sources:** `docs/design/class.puml`, `docs/design/er.puml`, `PayLink_Team_Naming_Dictionary_FINAL.md` (§03–§06, §10).
+**Sources:** `docs/design/class.puml`, `docs/design/er.puml`, `docs/design/state.puml`, `docs/design/sequence-payment.puml`, `docs/design/sequence-refund.puml`, `PayLink_Team_Naming_Dictionary_FINAL.md` (§03–§07, §10), Student Brief §2.2–§2.7.
 
 ## 1. Purpose and method
 
-This review checks that the logical domain model (class diagram) and the physical data model (ER diagram) describe the same system. The two diagrams were compared name-by-name and field-by-field. Four dimensions were verified, plus the held-balance rule:
+This review checks that the logical domain model (class diagram), the physical data model (ER diagram) and the two behaviour models (Pay Bill and Refund Failed Payment sequences) describe the same system. The diagrams were compared name-by-name and field-by-field. Dimensions verified:
 
 1. State / enum names
 2. Classes ↔ tables
 3. Fields
 4. Relationships / multiplicities
 5. Held balance represented through ledger entries
+6. Sequence lifelines ↔ model elements (actor, service, external system, persisted class)
+7. Sequence states / events ↔ `state.puml` / Dictionary §06
+8. Sequence ledger writes ↔ `LedgerEntry` fields and buckets
 
-Both diagrams were rendered from their PlantUML sources to confirm they are valid.
+All PlantUML sources were rendered to confirm they are valid.
 
 ## 2. Result summary
 
@@ -24,7 +32,10 @@ Both diagrams were rendered from their PlantUML sources to confirm they are vali
 | Field names | Match (types are logical → physical) |
 | Relationships / multiplicities | Match, including dictionary `0..1` exceptions |
 | Held balance via ledger entries | Correct (no balance columns on wallet) |
-| **Verdict** | **PASS** — only intentional mappings remain (see §8) |
+| Sequence lifelines ↔ class/ER elements | Match, intentional service/external mappings documented (§9) |
+| Pay Bill sequence states/events | Match `state.puml` / Dictionary §06 (§10) |
+| Refund sequence states/events | Match `state.puml` / Dictionary §06 (§11) |
+| **Verdict** | **PASS** — only intentional mappings remain (see §8, §9) |
 
 ## 3. State and enum name verification
 
@@ -171,19 +182,157 @@ Balances are never overwritten directly; they are always the sum of ledger entri
 | Pattern classes | present (Adapter/State/Fraud) | absent | Behaviour only, not persisted |
 | `PaymentStatus` vs `PaymentState` | enum vs abstract class | enum type only | Enum persisted; State classes are the pattern |
 | Nullable system FKs | logical `1 → 0..*` | same | Dictionary multiplicity; nullability shown at column level |
+| Sequence lifelines (`Customer`, `MobileApp`, `*Controller`, `*Service`, `Ledger`, `SmsProvider`, `MockBiller`) | absent | absent | Actor roles, application services and external systems, not persisted classes |
+| `AuditLog.record`, `Ledger.*_atomic`, `PaymentService.transition` | not listed as class methods | n/a | Service-layer behaviour over the persisted model |
+| Fee income ledger entry | `LedgerEntry` (`FEE_INCOME`) | `ledger_entries.wallet_id` NOT NULL | Recorded as HELD −fee on the customer wallet, so no revenue-wallet table is needed |
 
-## 9. Sign-off checklist
+## 9. Sequence review method and lifeline mapping
+
+Both sequence sources were read line-by-line, and every lifeline, message, state/event, field, enum value and ledger write was checked against `class.puml`, `er.puml`, `state.puml` and the dictionary. Rules applied:
+
+- A lifeline is one of: an actor/role (`Customer`), an external system (`MobileApp`, `MockBiller`, `SmsProvider`), an application service (`PaymentController`, `PaymentService`, `FeeService`, `WalletService`, `NotificationService`, `Ledger`), or a modelled class/interface (`BillerAdapter`, `FraudChain`, `AuditLog`). Only persisted classes have tables.
+- Participant order follows Dictionary §07; a diagram may omit irrelevant lifelines but must preserve the relative order.
+- Every state label is CamelCase; persisted enum values are UPPER_SNAKE_CASE; only the 9 transitions of Dictionary §06 appear.
+- Ledger writes must supply the `LedgerEntry` fields (`wallet_id`, `payment_id`, `entry_type`, `bucket`, signed `amount`, `description`, `created_at`).
+
+| Lifeline | Model element | Kind | Persisted representation |
+|---|---|---|---|
+| `Customer` | `User` role `CUSTOMER` | actor / role | `users` (role column) |
+| `MobileApp` | client | external | none |
+| `PaymentController` | REST / API layer | application service | none |
+| `PaymentService` | payment orchestration | application service | none |
+| `FeeService` | `FeeRule` + `LimitConfig` | application service | `fee_rules`, `limit_configs` via class |
+| `FraudChain` | `FraudChain` + `FraudRule` subclasses | class + behaviour | none |
+| `WalletService` | `Wallet` | application service | `wallets` + `ledger_entries` |
+| `Ledger` | `LedgerEntry` | service / record writer | `ledger_entries` |
+| `BillerAdapter` | `BillerAdapter` | interface | none |
+| `MockBiller` | mock biller server | external | none |
+| `NotificationService` | `Notification` | application service | `notifications` |
+| `SmsProvider` | SMS gateway | external | none |
+| `AuditLog` | `AuditLog` | class | `audit_logs` |
+
+## 10. Pay Bill sequence verification
+
+**Source:** `docs/design/sequence-payment.puml` (13 lifelines, Dictionary §07 order).
+
+**Transitions used (all match `state.puml`, Dictionary §06):**
+
+| Event | Transition | Result |
+|---|---|---|
+| `fraud_failed_or_insufficient_funds` | Initiated → Rejected | Match |
+| `fraud_passed_and_funds_ok` | Initiated → FundsHeld | Match (only after the atomic hold succeeds) |
+| `request_sent` | FundsHeld → SentToBiller | Match |
+| `biller_confirmed` | SentToBiller → Completed | Match |
+| `biller_refused` | SentToBiller → Failed | Match |
+| `timeout` | SentToBiller → Unknown | Match |
+| `hold_released` | Failed → Refunded | Match (detail in `sequence-refund.puml`) |
+
+No `Unknown → Refunded` transition appears. `late_confirmation` / `late_refusal_or_not_found` belong to the refund diagram (§11).
+
+**Fields, enums and tables referenced:**
+
+| Element | Fields / values referenced | Class / ER status |
+|---|---|---|
+| `Payment` | `reference`, `idempotency_key`, `agent_id`, `service_id`, `bill_reference`, `amount`, `fee_amount`, `total_amount`, `state`, `biller_transaction_id`, `failure_reason` | Match `payments` |
+| `IdempotencyRecord` | `idempotency_key`, `payment_id`, `response_snapshot` | Match `idempotency_records` |
+| `PaymentStatusHistory` | `payment_id`, `from_state`, `to_state`, `event`, `created_at` | Match `payment_status_history` |
+| `Commission` | `payment_id`, `agent_id`, `amount`, `rate` | Match `commissions` (UNIQUE `payment_id`) |
+| `LedgerEntry` | `wallet_id`, `payment_id`, `entry_type` (HOLD, CHARGE, FEE_INCOME, COMMISSION), `bucket` (AVAILABLE, HELD), signed `amount` | Match `ledger_entries` |
+| `FeeRule` / `LimitConfig` | `fee_type`, `fixed_amount`, `percentage`, `min_fee`, tier fields, `promo_start`, `promo_end`; `verification_level`, `daily_limit`, `min_payment`, `max_payment` | Match `fee_rules`, `limit_configs` |
+| `Notification` | `channel` (SMS, PUSH), `template`, `status` (SENT / UNDELIVERED), `attempts` | Match `notifications` |
+| `AuditLog` | `actor_id`, `action`, `entity_type`, `entity_id`, `reason`, `created_at` | Match `audit_logs` |
+| `Wallet` | `user_id`, `currency`, derived `available_balance` / `held_balance` | Match `wallets` (no balance columns) |
+
+**Methods referenced:**
+
+| Element | Methods | Class status |
+|---|---|---|
+| `Payment` | `transition(event)` | Match |
+| `BillerAdapter` | `inquire_bill(service_id, fields)`, `send_payment(payment)`, `handle_callback(payload)` | Match interface |
+| `FraudChain` | `check(payment)` | Match |
+| `FeeRule` (via `FeeService`) | `calculate(amount, on)` | Match |
+| `Wallet` (via `WalletService`) | `hold`, `charge` | Match |
+
+**Ledger writes:**
+
+| Step | Entry type | Bucket effect | Wallet |
+|---|---|---|---|
+| Hold | `HOLD` | AVAILABLE -`total_amount`; HELD +`total_amount` | Customer |
+| Completion | `CHARGE` | HELD -`amount` (bill amount) | Customer |
+| Completion | `FEE_INCOME` | HELD -`fee_amount` (fee income) | Customer (satisfies `wallet_id` NOT NULL) |
+| Completion | `COMMISSION` | AVAILABLE +`commission` (40% of fee) | Agent |
+
+`CHARGE` + `FEE_INCOME` together consume the hold exactly once: `(-amount) + (-fee) = -total_amount`.
+
+**Fixes applied during this review:**
+
+1. `Payment` creation now sets `idempotency_key`, and the uniqueness note lists `payments.reference`, `payments.idempotency_key`, `idempotency_records.idempotency_key`, `idempotency_records.payment_id`.
+2. The agent branch now persists a `Commission` row (`payment_id`, `agent_id`, `amount`, `rate = 0.40`) in addition to the `COMMISSION` ledger entry.
+3. The fee is recorded as `FEE_INCOME` HELD -`fee_amount` on the customer wallet, so every ledger entry has a non-null `wallet_id` (no revenue-wallet table is required).
+4. `AuditLog` records HOLD, CHARGE + FEE_INCOME, COMMISSION and the Completed transition (FR-25).
+5. Every `transition()` appends a `payment_status_history` row; `failure_reason` is set on Rejected.
+6. Single-payment `min_payment` / `max_payment` from `LimitConfig` is shown before the fraud chain (FR-18).
+7. TopUpNet callbacks are shown entering through `BillerAdapter.handle_callback`; duplicate callbacks are ignored and logged.
+8. `Biller.code` values (`ELECTROCO`, `AQUACO`, `TOPUPNET`, `NETCO`) are distinguished from display names.
+
+**Remaining intentional notes:** the single-payment limit has no dedicated `FraudRule` class; it is a `PaymentService` check using `LimitConfig` (a `PaymentLimitRule` can be added in Phase 2 if the team prefers). `WalletService.credit_commission` is a service operation that writes a `COMMISSION` `LedgerEntry`; the `Wallet` domain class exposes `top_up` / `hold` / `release` / `charge`. Commission is a cross-wallet credit; the dictionary does not require double-entry ledger balancing.
+
+## 11. Refund Failed Payment sequence verification
+
+**Source:** `docs/design/sequence-refund.puml` (9 lifelines, a Dictionary §07 subset).
+
+**Participant order:** `MobileApp` (2), `PaymentService` (4), `WalletService` (7), `Ledger` (8), `BillerAdapter` (9), `MockBiller` (10), `NotificationService` (11), `SmsProvider` (12), `AuditLog` (13). Relative order is preserved; omitted lifelines (`Customer`, `PaymentController`, `FeeService`, `FraudChain`) are not used by this flow.
+
+**Transitions used (all match `state.puml`, Dictionary §06):**
+
+| Event | Transition | Result |
+|---|---|---|
+| `request_sent` | FundsHeld → SentToBiller | Match |
+| `biller_refused` | SentToBiller → Failed | Match |
+| `timeout` | SentToBiller → Unknown | Match |
+| `late_confirmation` | Unknown → Completed | Match |
+| `late_refusal_or_not_found` | Unknown → Failed | Match |
+| `hold_released` | Failed → Refunded | Match |
+
+`Unknown` is never refunded directly; the release happens only after `Failed`.
+
+**Fields, enums and tables referenced:** `Payment.failure_reason`, `PaymentStatusHistory`, `LedgerEntry` (`HOLD`, `HOLD_RELEASE`, buckets AVAILABLE / HELD), `Notification` (`SMS`, `PUSH`, `SENT`, `UNDELIVERED`, `attempts`), `AuditLog` (`actor_id` nullable for system events). All match the class diagram and ER.
+
+**Methods referenced:** `BillerAdapter.send_payment(payment)` / `query_payment(reference)` (interface), `Wallet.release` (class), `Payment.transition(event)` (class). All match.
+
+**Ledger / audit semantics:**
+
+- `HOLD_RELEASE`: HELD -`total_amount`, AVAILABLE +`total_amount`, inserted in one transaction with a row-level wallet lock.
+- Release is idempotent: HOLD must exist and HOLD_RELEASE must not exist; the `HOLD_NOT_FOUND` path does not mark the payment Refunded.
+- `AuditLog.action = HOLD_RELEASE` (or `HOLD_RELEASE_FAILED`) with `actor_id = null` (system).
+
+**Fixes applied during this review:**
+
+1. Added the per-transition `payment_status_history` note (including `hold_released`).
+2. Added a start-state note: the diagram replays from FundsHeld to derive `Failed` / `Unknown`; an already-Failed payment starts at the Failed branch.
+3. Documented that release uniqueness is an application invariant because the ER has no ledger constraint (Phase 2 recommendation: partial unique index on `(payment_id, entry_type)` for `HOLD_RELEASE`).
+4. Noted that no commission is created for a Failed/Rejected payment (US-17).
+
+## 12. Sign-off checklist
 
 - [x] State names verified (8 payment states + all enums) across diagrams.
 - [x] Every persisted class maps to a table and every table to a class (17/17).
 - [x] Field names verified; logical→physical types documented.
 - [x] Relationships and multiplicities verified, including dictionary `0..1` exceptions.
 - [x] Held balance represented through `ledger_entries` (AVAILABLE/HELD buckets), not on `wallets`.
-- [x] Both PlantUML sources render without errors.
+- [x] Pay Bill sequence uses all 13 Dictionary §07 lifelines in order.
+- [x] Refund sequence uses a §07 subset and preserves relative order.
+- [x] Both sequences use only Dictionary §06 transitions; no `Unknown → Refunded`.
+- [x] Every field, enum value, table and ledger bucket used in either sequence exists in `class.puml` / `er.puml`.
+- [x] Every ledger write names its wallet and satisfies `ledger_entries.wallet_id` NOT NULL.
+- [x] Sequence ↔ model intentional mappings are documented (§8, §9).
+- [x] All five PlantUML sources render without errors.
 - [x] All remaining differences are intentional and listed in §8.
 
-## 10. Reproduce
+## 13. Reproduce
 
 ```
-plantuml docs/design/class.puml docs/design/er.puml
+plantuml -tpdf docs/design/*.puml 
 ```
+
+

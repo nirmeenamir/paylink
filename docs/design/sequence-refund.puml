@@ -27,8 +27,12 @@ note over PaymentService
   Precondition: payment is FundsHeld and the money is HELD
   (hold already done: HOLD entries in the ledger).
   Happy path (biller confirms -> Completed) is in the "pay a bill" diagram.
-  This flow starts when the biller refuses, or when Unknown is later
-  resolved as Failed. A timeout alone does not start a refund.
+  This flow replays from FundsHeld to show how Failed/Unknown arises;
+  for a payment that is already Failed, start at the "Payment state is
+  Failed" branch. This flow starts when the biller refuses, or when
+  Unknown is later resolved as Failed. A timeout alone does not start a refund.
+  Every transition() appends one payment_status_history row
+  (from_state, to_state, event, created_at); from_state is NOT NULL.
 end note
 
 PaymentService -> PaymentService : transition("request_sent")\nFundsHeld -> SentToBiller
@@ -96,6 +100,9 @@ alt Payment state is Failed
     Both succeed or both roll back.
     Concurrent duplicate requests must not
     release the money twice.
+    This uniqueness is an application invariant; the ER has no
+    constraint on ledger_entries yet. Phase 2: consider a partial
+    unique index on (payment_id, entry_type) for HOLD_RELEASE.
   end note
 
   alt HOLD released successfully (first execution)
@@ -126,6 +133,7 @@ alt Payment state is Failed
     note right of PaymentService
       transition() is allowed only from Failed.
       A repeated call on Refunded is rejected.
+      No commission is created for a Failed/Rejected payment (US-17).
     end note
 
     ' ---- audit (FR-25: who, when, why) ----
