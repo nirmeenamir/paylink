@@ -1,0 +1,306 @@
+@startuml PayLink_Pay_Bill_Sequence
+' PayLink — Phase 1 Sequence Diagram: "pay a bill"
+' Source: Student Brief §2.2, §2.4-§2.7 + Team Naming Dictionary §06, §07, §08, §10, §11
+' Participants: ONLY names from Dictionary §07, in the same relative order (all 13 lifelines).
+' Money: Decimal (EGP, never float). Event names (snake_case) = Dictionary §06.
+' alt branches required by §07: timeout -> Unknown (funds HELD);
+'                            refusal -> Failed -> hold release -> Refunded.
+
+title PayLink — Sequence Diagram: Pay a Bill
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+skinparam noteFontSize 11
+
+actor Customer
+participant MobileApp
+participant PaymentController
+participant PaymentService
+participant FeeService
+participant FraudChain
+participant WalletService
+participant Ledger
+participant BillerAdapter
+participant MockBiller
+participant NotificationService
+participant SmsProvider
+participant AuditLog
+
+note over Customer, PaymentController
+  Precondition: the customer is authenticated and the payment
+  starts in state INITIATED. All amounts are Decimal (EGP) and
+  all fee/limit values come from configuration (§08), not code.
+end note
+
+' ===== A. Bill inquiry (FR-8) =====
+
+Customer -> MobileApp : enter meter / phone number for the bill
+MobileApp -> PaymentController : POST /api/billers/{code}/services/{service_id}/inquiry\n{fields}
+PaymentController -> PaymentService : inquire_bill(service_id, fields)
+PaymentService -> BillerAdapter : inquire_bill(service_id, fields)
+BillerAdapter -> MockBiller : bill inquiry in the biller's own format\n(ElectroCo REST/JSON, AquaCo SOAP-style XML)
+MockBiller --> BillerAdapter : BillInquiryResult(bill_amount)
+BillerAdapter --> PaymentService : BillInquiryResult
+PaymentService --> PaymentController : amount due
+PaymentController --> MobileApp : show bill amount
+MobileApp --> Customer : bill amount due (e.g. 350.00 EGP)
+
+' ===== B. Fee and total (FR-16 / US-16) =====
+
+PaymentService -> FeeService : calculate(service_id, amount, on = now)
+note right of FeeService
+  FeeRule: FIXED / PERCENTAGE / TIERED.
+  Promotion period -> fee = 0.00 EGP for one configured biller.
+  Exact Decimal rounded to 2 places (never float).
+end note
+FeeService --> PaymentService : fee_amount, total_amount\n(e.g. 2.50 + 350.00 = 352.50)
+PaymentService --> PaymentController : amount + fee + total
+PaymentController --> MobileApp : show amount, fee and total before paying
+MobileApp --> Customer : confirm to pay total (352.50 EGP)
+
+' ===== C. Submit payment + idempotency (FR-10) =====
+
+Customer -> MobileApp : confirm payment
+MobileApp -> PaymentController : POST /api/payments\n{idempotency_key, service_id, bill_reference, amount}
+PaymentController -> PaymentService : pay(idempotency_key, request)
+PaymentService -> PaymentService : lookup IdempotencyRecord(idempotency_key)
+
+alt Repeated idempotency key (slow network / client retry)
+  PaymentService --> PaymentController : stored response_snapshot (original result)
+  note right of PaymentService
+    No new Payment and no new charge (FR-10).
+    UNIQUE idempotency_records.idempotency_key
+    and UNIQUE idempotency_records.payment_id.
+  end note
+  PaymentController --> MobileApp : return original payment result
+else New idempotency key
+  PaymentService -> PaymentService : create Payment(reference, idempotency_key, state = INITIATED)\n+ IdempotencyRecord(idempotency_key, payment_id)
+  note right of PaymentService
+    Persisted state label: INITIATED.
+    UNIQUE payments.reference, payments.idempotency_key,
+    idempotency_records.idempotency_key, idempotency_records.payment_id.
+    payment_status_history's first row is the first
+    real transition out of INITIATED.
+  end note
+end
+
+' ===== D. Fraud checks (FR-18, FR-19) =====
+
+PaymentService -> PaymentService : validate single-payment min/max\n(LimitConfig: min_payment, max_payment)
+PaymentService -> FraudChain : check(payment)
+activate FraudChain
+FraudChain -> FraudChain : DailyLimitRule (verification-level daily total)
+FraudChain -> FraudChain : VelocityRule (> 5 payments in 60 s -> block 10 min)
+FraudChain -> FraudChain : BlockedAccountRule (is_blocked / blocked_until)
+FraudChain --> PaymentService : FraudResult(pass | fail, reason)
+deactivate FraudChain
+
+alt Fraud check or single-payment limit fails
+  PaymentService -> PaymentService : transition("fraud_failed_or_insufficient_funds")\nInitiated -> Rejected (final)\nfailure_reason = "LIMIT_OR_FRAUD: [reason]"
+  note right of PaymentService
+    Daily limit comes from FraudChain + LimitConfig.
+    Single-payment min/max comes from LimitConfig (FR-18).
+    No money is held for a Rejected payment.
+    Response carries a clear reason (US-18, US-19).
+  end note
+  PaymentService --> PaymentController : Rejected + reason
+  PaymentController --> MobileApp : payment rejected (clear reason)
+  MobileApp --> Customer : payment rejected (clear reason)
+else Fraud passes
+  note right of PaymentService
+    Funds are verified by the atomic hold below.
+    Initiated -> FundsHeld only after the hold succeeds.
+  end note
+end
+
+note over PaymentService, WalletService
+  Only the "pass" branch continues below.
+end note
+
+' ===== E. Hold the money (FR-12) =====
+
+PaymentService -> WalletService : hold(total_amount, payment)
+activate WalletService
+WalletService -> Ledger : hold_atomic(payment_id, total_amount)\nHOLD entries
+activate Ledger
+note over WalletService, Ledger
+  One database transaction with a row-level wallet lock:
+  1. Derive available_balance from ledger_entries.
+  2. Verify available_balance >= total_amount.
+  3. Insert HOLD: AVAILABLE -total_amount, HELD +total_amount.
+  Commit both entries together or roll back both.
+end note
+
+alt Wallet cannot cover the total (concurrent spend)
+  Ledger --> WalletService : INSUFFICIENT_FUNDS
+  WalletService --> PaymentService : hold failed
+  deactivate Ledger
+  deactivate WalletService
+  PaymentService -> PaymentService : transition("fraud_failed_or_insufficient_funds")\nInitiated -> Rejected
+  note right of PaymentService
+    Balance never goes negative (hard case #4).
+    Concurrent duplicate payments cannot both hold.
+  end note
+else Funds held successfully
+  Ledger --> WalletService : held (entry ids)
+  WalletService --> PaymentService : hold ok\navailable_balance reduced, held_balance increased
+  deactivate Ledger
+  deactivate WalletService
+  PaymentService -> PaymentService : transition("fraud_passed_and_funds_ok")\nInitiated -> FundsHeld
+  PaymentService -> AuditLog : record(action = HOLD, entity_type = "Payment",\nentity_id, ledger_entry_ids)  [FR-25]
+end
+
+note over PaymentService, BillerAdapter
+  Only the "held" branch continues below.
+end note
+
+' ===== F. Send the payment to the biller =====
+
+PaymentService -> PaymentService : transition("request_sent")\nFundsHeld -> SentToBiller
+PaymentService -> BillerAdapter : send_payment(payment)
+BillerAdapter -> MockBiller : payment request (unique reference, total amount)
+note right of BillerAdapter
+  The adapter hides the protocol: ElectroCo REST/JSON,
+  AquaCo SOAP-style XML, TopUpNet async REST/JSON.
+  Live-biller timeout = biller_timeout_seconds (10 s).
+  TopUpNet first answers "accepted" (payment stays SentToBiller)
+  and later calls BillerAdapter.handle_callback(payload) with
+  success/failed. A duplicate callback is ignored and logged
+  (hard case #6, FR-14 / FR-10).
+end note
+
+' ===== G. Confirmation, receipt, and the two failure branches =====
+
+alt Biller confirms (ElectroCo immediate; AquaCo 2-4 s; TopUpNet async callback)
+
+  MockBiller --> BillerAdapter : confirmed + biller_transaction_id
+  BillerAdapter --> PaymentService : BillerResult(confirmed, biller_transaction_id)
+  PaymentService -> PaymentService : transition("biller_confirmed")\nSentToBiller -> Completed
+
+  PaymentService -> WalletService : charge(total_amount, amount, fee_amount, payment)
+  activate WalletService
+  WalletService -> Ledger : charge_atomic(payment_id, amount, fee_amount)\nCHARGE + FEE_INCOME
+  activate Ledger
+  note over WalletService, Ledger
+    One transaction on the customer's wallet (wallet_id NOT NULL):
+    CHARGE      HELD -amount      (bill amount sent to the biller)
+    FEE_INCOME  HELD -fee_amount  (PayLink fee income)
+    Together they consume the whole hold: -(amount + fee) = -total_amount.
+  end note
+  Ledger --> WalletService : charged
+  deactivate Ledger
+  deactivate WalletService
+  WalletService --> PaymentService : charge ok
+  PaymentService -> AuditLog : record(action = CHARGE + FEE_INCOME, entity_type = "Payment",\nentity_id, ledger_entry_ids)  [FR-25]
+
+  alt Agent payment (PayBillAsAgent: Payment.agent_id is set)
+    PaymentService -> PaymentService : create Commission(payment_id, agent_id,\namount = fee_amount * 0.40, rate = 0.40)
+    note right of PaymentService
+      Persisted in `commissions` (UNIQUE payment_id).
+      Commission (1.00 EGP on a 2.50 EGP fee) is credited to the
+      agent's wallet only on Completed. No commission on
+      Failed or Rejected (FR-17 / US-17).
+    end note
+    PaymentService -> WalletService : credit_commission(agent_id, commission)
+    activate WalletService
+    WalletService -> Ledger : COMMISSION entry (AVAILABLE +commission)
+    Ledger --> WalletService : credited
+    deactivate WalletService
+    WalletService --> PaymentService : commission credited
+    PaymentService -> AuditLog : record(action = COMMISSION, entity_type = "Payment",\nentity_id, ledger_entry_ids)  [FR-25]
+  end
+
+  PaymentService -> PaymentService : write PaymentStatusHistory row\n(from_state, to_state, event, created_at)
+  PaymentService -> AuditLog : record(actor_id, action = PAYMENT_COMPLETED,\nentity_type = "Payment", entity_id, reason)
+  note right of AuditLog
+    Every money movement and admin action is audited (FR-25)
+    with who, when and why.
+  end note
+
+  ' ---- Receipt: SMS + push (FR-22, FR-23) ----
+  PaymentService -> NotificationService : notify customer (success template: reference, total)
+  activate NotificationService
+
+  NotificationService -> SmsProvider : send SMS (receipt)
+  alt SMS delivered
+    SmsProvider --> NotificationService : delivered
+    NotificationService -> NotificationService : SMS status = SENT
+  else SMS provider down
+    loop up to notification_max_retries (3), stop at first success
+      NotificationService -> SmsProvider : retry SMS
+      SmsProvider --> NotificationService : delivered / failed
+    end
+    alt Delivered on a retry
+      NotificationService -> NotificationService : SMS status = SENT
+    else All retries failed
+      NotificationService -> NotificationService : SMS status = UNDELIVERED\n(payment stays Completed)
+    end
+  end
+
+  NotificationService -> MobileApp : send PUSH (receipt: reference, total)
+  alt PUSH delivered
+    MobileApp --> NotificationService : delivered
+    NotificationService -> NotificationService : PUSH status = SENT
+  else PUSH delivery failed
+    NotificationService -> NotificationService : PUSH status = UNDELIVERED\n(payment stays Completed)
+  end
+  deactivate NotificationService
+  note right of NotificationService
+    Notification failure never changes the Completed payment
+    (FR-22, FR-23; hard case #5).
+  end note
+
+  PaymentService --> PaymentController : receipt(reference, amount, fee, total, state = Completed)
+  PaymentController --> MobileApp : receipt
+  MobileApp --> Customer : receipt (SMS + push)
+
+else Biller refuses (e.g. AquaCo error code / above bill amount)
+
+  MockBiller --> BillerAdapter : refused + error code
+  BillerAdapter --> PaymentService : BillerResult(refused, error_code)
+  PaymentService -> PaymentService : transition("biller_refused")\nSentToBiller -> Failed\nfailure_reason = "BILLER_REFUSED: [error_code]"
+  note over PaymentService, Ledger #FFF3CD
+    Hold is released exactly once (HOLD_RELEASE), then Failed -> Refunded.
+    Release: HELD -total_amount, AVAILABLE +total_amount.
+    The full release, idempotency, audit and SMS/push detail
+    is in sequence-refund.puml.
+  end note
+  PaymentService -> WalletService : release(total_amount, payment)\n[detailed in sequence-refund.puml]
+  PaymentService -> PaymentService : transition("hold_released")\nFailed -> Refunded (final)
+  PaymentService --> PaymentController : Failed -> Refunded (reason)
+  PaymentController --> MobileApp : payment failed, funds returned
+
+else No answer within biller_timeout_seconds (10 s)
+
+  PaymentService -> PaymentService : transition("timeout")\nSentToBiller -> Unknown
+  note over PaymentService, WalletService #FFF3CD
+    Payment is Unknown: money stays HELD. NO refund.
+    Customer is told the payment is being processed.
+    Re-query up to 3 times (after 1, 5 and 15 minutes),
+    then wait for nightly reconciliation.
+    There is NO direct Unknown -> Refunded transition.
+    (TopUpNet async and NetCo batch follow their own flows.)
+  end note
+  PaymentService -> NotificationService : notify customer (processing template)
+  PaymentService --> PaymentController : payment being processed (Unknown)
+  PaymentController --> MobileApp : payment being processed
+  MobileApp --> Customer : payment is being processed
+
+end
+
+' ===== Closing notes =====
+
+note over PaymentController, AuditLog
+  Money: Decimal / DECIMAL(18,2), EGP only. Timestamps: UTC.
+  State labels in prose = CamelCase; persisted enum = UPPER_SNAKE_CASE.
+  Event names are Dictionary §06; only the 9 allowed transitions occur.
+  Every transition() appends one payment_status_history row
+  (from_state, to_state, event, created_at); from_state is NOT NULL.
+  Biller.code values are ELECTROCO / AQUACO / TOPUPNET / NETCO
+  (the names shown in prose are display names).
+  Mandatory billers: ElectroCo, AquaCo, TopUpNet. NetCo (batch) is optional.
+end note
+
+@enduml
