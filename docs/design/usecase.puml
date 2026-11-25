@@ -1,4 +1,4 @@
-@startuml
+@startuml PayLink_Use_Case_Diagram
 left to right direction
 skinparam shadowing false
 skinparam defaultFontSize 12
@@ -12,7 +12,7 @@ skinparam rectangle {
   BorderColor #000000
   BackgroundColor White
 }
-title PayLink System - Use Case Diagram
+title PayLink System — Use Case Diagram
 
 actor "Customer" as Customer
 actor "Agent" as Agent
@@ -44,15 +44,6 @@ rectangle "PayLink System" {
 
   ' fraud_checks
   usecase "CheckFraud" as UC_CheckFraud
-
-  ' biller_integration (internal)
-  usecase "SendPaymentToBiller" as UC_Send
-  usecase "RequeryUnknownPayment" as UC_Requery
-  usecase "ReceiveBillerCallback" as UC_Callback
-  usecase "ReceiveSettlementFile" as UC_Settlement
-
-  ' notifications
-  usecase "SendNotification" as UC_Notify
 
   ' reconciliation and administration
   usecase "ViewReconciliationReport" as UC_Recon
@@ -86,16 +77,31 @@ Support -- UC_ApproveRefund
 Support -- UC_Recon
 
 UC_Inquire -- Biller
-UC_Send -- Biller
-UC_Requery -- Biller
-UC_Callback -- Biller
-UC_Settlement -- Biller
-UC_Notify -- SmsProvider
+UC_PayBill -- Biller
+UC_PayAsAgent -- Biller
+UC_Recon -- Biller
 
-UC_PayAsAgent --|> UC_PayBill
+UC_PayBill -- SmsProvider
+UC_PayAsAgent -- SmsProvider
+
 UC_PayBill ..> UC_CheckFraud : <<include>>
-UC_PayBill ..> UC_Send : <<include>>
-UC_PayBill ..> UC_Notify : <<include>>
-UC_Requery ..> UC_Send : <<extend>>
-UC_Recon ..> UC_Settlement : <<include>>
+UC_PayAsAgent ..> UC_CheckFraud : <<include>>
+
+note right of UC_PayBill
+  PayBill and PayBillAsAgent both include CheckFraud
+  and interact with the Biller. SMS/push delivery is a
+  supporting-actor interaction (FR-22), not a separate
+  use case.
+end note
+
+note bottom of UC_RequestRefund
+  RequestRefund is independent of PayBill (FR-27).
+  Failed-payment hold release is an automatic internal
+  flow, not an extend relationship of PayBill.
+end note
+
+note as INTERNAL_STEPS
+  Send/requery/callback/settlement/notification are internal
+  steps of the canonical use cases, not separate use cases.
+end note
 @enduml
