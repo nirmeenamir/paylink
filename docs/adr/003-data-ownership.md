@@ -1,14 +1,14 @@
 # ADR-003: Data ownership
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-06
 
 ## Context
 The system uses one PostgreSQL database with 17 tables (18 with
-refund_requests). Several modules need data owned by others: Payment
-needs the biller service and the fee, Reconciliation needs the payments,
-Notifications need the payment result. We must decide who may write and
-read each table.
+refund_requests, 19 if an outbox table is added). Several modules need data
+owned by others: Payment needs the biller service and the fee,
+Reconciliation needs the payments, Notifications need the payment result.
+We must decide who may write and read each table.
 
 ## Options
 | Option | Pros | Cons |
@@ -20,39 +20,39 @@ read each table.
 ## Decision
 Option B.
 1. Only the owner module writes to its tables.
-2. Other modules read through the owner's public interface (service
-   or port), not by querying its tables directly.
+2. Other modules get data through the owner's public service or query port,
+   not by querying its tables directly.
 3. Database foreign keys between tables of different modules are allowed
    (for data integrity), but code does not join across modules.
 4. Workers (Notifications, Reconciliation) write only their own tables.
    They learn about payments from events (ADR-002) or from the Payment
-   read interface. They never change a payment state directly.
+   query port. They never change a payment state directly.
 5. audit_logs is append-only and written only through the AuditLog service.
 
 Ownership:
-| Owner module | Tables |
-|---|---|
-| Accounts and Wallet | users, wallets, ledger_entries |
-| Biller Catalog | billers, biller_services, service_fields |
-| Payment Processing | payments, payment_status_history, idempotency_records, refund_requests |
-| Fees and Commissions | fee_rules, limit_configs, commissions |
-| Notifications | notifications |
-| Reconciliation | settlement_records, reconciliation_reports, reconciliation_differences |
-| Shared | audit_logs |
+| Owner module | Folder | Tables |
+|---|---|---|
+| Accounts and Wallet | src/identity, src/wallet | users, wallets, ledger_entries |
+| Biller Catalog | src/biller_catalog | billers, biller_services, service_fields |
+| Payment Processing | src/payment | payments, payment_status_history, idempotency_records, refund_requests |
+| Fees and Commissions | src/fees | fee_rules, limit_configs, commissions |
+| Notifications | src/notifications | notifications |
+| Reconciliation | src/reconciliation | settlement_records, reconciliation_reports, reconciliation_differences |
+| Shared | src/shared | audit_logs, outbox_events (if added) |
 
 Notable cases:
 | Case | Rule |
 |---|---|
-| limit_configs (owned by Fees, used by Fraud checks) | Fraud reads limits through the Fees interface; admins edit them through Fees, with an audit record |
+| limit_configs (owned by Fees, used by Fraud checks) | Fraud reads limits through the Fees service; admins edit them through Fees, with an audit record |
 | commissions row vs commission ledger entry | Fees owns the commissions row. The money movement itself is a ledger entry written by Wallet |
 | Reconciliation finds a difference | It only records it in reconciliation_differences for support. It does not change the payment (hard case 7). Confirming an Unknown payment is requested from Payment Processing |
+| outbox_events (if added) | Written in the same transaction as the payment, then published by a relay (ADR-002) |
 
 ## Consequences
 + Clear ownership: every table has one team member responsible, which
   also avoids merge conflicts.
 + Modifiability: a table change touches one module.
-+ Money safety: only Wallet writes ledger_entries, so balances come from
-  one consistent source.
++ Money safety: only the Accounts and Wallet module writes ledger_entries, so balances come from one consistent source.
 - Some data needs an extra interface call instead of a direct query.
 - The rule is enforced by code review and folder structure, not by the
   database (one database user), so it needs discipline.

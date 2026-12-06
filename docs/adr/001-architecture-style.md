@@ -23,6 +23,11 @@ one `docker compose up`, so we want few deployable services.
 - Deployment: modular monolith (one application, one database, modules with
   clear boundaries). Notifications and Reconciliation are later split into
   separate workers (see ADR-002).
+- Ports are owned by the module that calls them. For example, the
+  BillerAdapter port lives in src/payment, and the biller adapters in
+  src/biller_integration implement it. Payment never imports a concrete
+  adapter, so adding a biller changes only src/biller_integration and
+  configuration.
 
 ## Consequences
 + Safety: wallet and payment share one database, so a hold and the payment
