@@ -1,10 +1,15 @@
 from decimal import Decimal
 from functools import lru_cache
 from itertools import pairwise
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy.engine import URL
+
+from src.shared.money import Money
+
+EnvMoney = Annotated[Money, NoDecode]
 
 
 class _ConfigModel(BaseModel):
@@ -19,12 +24,18 @@ class MoneySettings(_ConfigModel):
     currency: str = Field(default="EGP", min_length=1)
     decimal_places: int = Field(default=2, ge=0)
 
+    @model_validator(mode="after")
+    def _validate_currency(self) -> "MoneySettings":
+        if self.currency != Money.CURRENCY:
+            raise ValueError(f"currency must be {Money.CURRENCY}")
+        return self
+
 
 class LimitSettings(_ConfigModel):
-    basic_daily_limit: Decimal = Field(default=Decimal("5000.00"), ge=0)
-    verified_daily_limit: Decimal = Field(default=Decimal("30000.00"), ge=0)
-    min_payment: Decimal = Field(default=Decimal("5.00"), ge=0)
-    max_payment: Decimal = Field(default=Decimal("10000.00"), ge=0)
+    basic_daily_limit: EnvMoney = Field(default=Money("5000.00"), ge=0)
+    verified_daily_limit: EnvMoney = Field(default=Money("30000.00"), ge=0)
+    min_payment: EnvMoney = Field(default=Money("5.00"), ge=0)
+    max_payment: EnvMoney = Field(default=Money("10000.00"), ge=0)
 
     @model_validator(mode="after")
     def _validate_bounds(self) -> "LimitSettings":
@@ -38,18 +49,18 @@ class LimitSettings(_ConfigModel):
 
 
 class FixedFeeSettings(_ConfigModel):
-    amount: Decimal = Field(default=Decimal("2.50"), ge=0)
+    amount: EnvMoney = Field(default=Money("2.50"), ge=0)
 
 
 class PercentageFeeSettings(_ConfigModel):
     percentage: Decimal = Field(default=Decimal("0.015"), ge=0, le=1)
-    min_fee: Decimal = Field(default=Decimal("1.00"), ge=0)
+    min_fee: EnvMoney = Field(default=Money("1.00"), ge=0)
 
 
 class TieredFeeSettings(_ConfigModel):
-    threshold: Decimal = Field(default=Decimal("200.00"), gt=0)
-    low_fee: Decimal = Field(default=Decimal("2.00"), ge=0)
-    high_fee: Decimal = Field(default=Decimal("4.00"), ge=0)
+    threshold: EnvMoney = Field(default=Money("200.00"), gt=0)
+    low_fee: EnvMoney = Field(default=Money("2.00"), ge=0)
+    high_fee: EnvMoney = Field(default=Money("4.00"), ge=0)
 
     @model_validator(mode="after")
     def _validate_tiers(self) -> "TieredFeeSettings":
@@ -62,7 +73,7 @@ class FeeSettings(_ConfigModel):
     electricity_water: FixedFeeSettings = Field(default_factory=FixedFeeSettings)
     mobile_topup: PercentageFeeSettings = Field(default_factory=PercentageFeeSettings)
     internet: TieredFeeSettings = Field(default_factory=TieredFeeSettings)
-    promotion_fee: Decimal = Field(default=Decimal("0.00"), ge=0)
+    promotion_fee: EnvMoney = Field(default=Money("0.00"), ge=0)
 
 
 class CommissionSettings(_ConfigModel):
