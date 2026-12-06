@@ -1,0 +1,25 @@
+[run]
+branch = True
+source = src
+omit =
+    */tests/*
+    */mocks/*
+    */migrations/*
+    */alembic/*
+    */__init__.py
+
+[report]
+# Only the core business logic counts toward the 70% target (domain/ folders).
+include =
+    */domain/*
+fail_under = 70
+show_missing = True
+skip_empty = True
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise NotImplementedError
+    if TYPE_CHECKING:
+
+[xml]
+output = coverage.xml
