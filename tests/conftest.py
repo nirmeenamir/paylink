@@ -14,7 +14,11 @@ from decimal import Decimal
 
 import pytest
 
+from tests.fakes.audit import RecordingAuditLog
 from tests.fakes.clock import FakeClock
+from tests.fakes.events import RecordingEventPublisher
+from tests.fakes.fraud import StubFraudChain
+from tests.fakes.wallet import StubWalletService
 
 # --------------------------------------------------------------------------
 # Time
@@ -25,6 +29,35 @@ from tests.fakes.clock import FakeClock
 def clock() -> FakeClock:
     """Fake clock starting at 2026-12-07 10:00 UTC. Inject it into services."""
     return FakeClock()
+
+
+# --------------------------------------------------------------------------
+# Collaborator stubs (test-only until the real modules exist)
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def wallet_service() -> StubWalletService:
+    """Stub WalletService; configure results or inspect recorded calls."""
+    return StubWalletService()
+
+
+@pytest.fixture
+def fraud_chain() -> StubFraudChain:
+    """Stub FraudChain; returns a configured FraudResult."""
+    return StubFraudChain()
+
+
+@pytest.fixture
+def audit_log() -> RecordingAuditLog:
+    """Spy for AuditLogService.record; inspect ``entries`` after the test."""
+    return RecordingAuditLog()
+
+
+@pytest.fixture
+def event_publisher() -> RecordingEventPublisher:
+    """Event publisher that records published events and dispatches them."""
+    return RecordingEventPublisher()
 
 
 # --------------------------------------------------------------------------
