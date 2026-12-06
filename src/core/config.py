@@ -4,6 +4,7 @@ from itertools import pairwise
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL
 
 
 class _ConfigModel(BaseModel):
@@ -100,6 +101,33 @@ class NotificationSettings(_ConfigModel):
     max_retries: int = Field(default=3, ge=0)
 
 
+class DatabaseSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        frozen=True,
+        validate_default=True,
+    )
+
+    postgres_db: str
+    postgres_user: str
+    postgres_password: str
+    postgres_host: str = "db"
+    postgres_port: int = 5432
+
+    @property
+    def database_url(self) -> URL:
+        return URL.create(
+            drivername="postgresql+asyncpg",
+            username=self.postgres_user,
+            password=self.postgres_password,
+            host=self.postgres_host,
+            port=self.postgres_port,
+            database=self.postgres_db,
+        )
+
+
 class BusinessConfig(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="PAYLINK_",
@@ -123,3 +151,8 @@ class BusinessConfig(BaseSettings):
 @lru_cache(maxsize=1)
 def get_business_config() -> BusinessConfig:
     return BusinessConfig()
+
+
+@lru_cache(maxsize=1)
+def get_database_settings() -> DatabaseSettings:
+    return DatabaseSettings()
