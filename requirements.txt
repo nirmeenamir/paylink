@@ -3,5 +3,5 @@ uvicorn[standard]
 pydantic
 pydantic-settings
 pytest
-httpx
+httpx2
 ruff
