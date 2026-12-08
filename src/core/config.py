@@ -16,9 +16,7 @@ from sqlalchemy.engine import URL
 
 from src.shared.money import Money
 
-# business.yaml lives next to this file. Anchored to __file__ so it resolves
-# the same way under Docker, pytest, or any working directory.
-BUSINESS_YAML_PATH = Path(__file__).parent / "business.yaml"
+BUSINESS_YAML_PATH = Path.cwd() / "config" / "business.yaml"
 
 EnvMoney = Annotated[Money, NoDecode]
 

@@ -6,7 +6,10 @@ from datetime import datetime
 from sqlalchemy import DateTime, Index, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
+from src.core.clock import SystemClock
 from src.core.database import Base
+
+_clock = SystemClock()
 
 
 class AuditLog(Base):
@@ -24,5 +27,6 @@ class AuditLog(Base):
     reason: Mapped[str | None] = mapped_column(String(255))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
+        default=_clock.now,
         server_default=func.now(),
     )
