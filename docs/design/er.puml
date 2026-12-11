@@ -18,6 +18,7 @@ entity "users" as users {
   * full_name : varchar(120)
   * phone : varchar(20) <<UQ>>
   * email : varchar(254)
+    password_hash: varchar(254)
   * role : user_role = 'CUSTOMER'
   * verification_level : verification_level = 'BASIC'
   * is_blocked : boolean = false
