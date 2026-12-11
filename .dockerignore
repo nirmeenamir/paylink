@@ -6,3 +6,11 @@ __pycache__
 .pytest_cache
 docs
 tests
+.venv/
+.git/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
