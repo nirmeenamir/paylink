@@ -1,6 +1,6 @@
 # PayLink Mock Biller Contracts
 
-Version 1.6 - Phase 2 - owner: Nirmeen (writes the mocks) - main reader: Sama (writes the adapters)
+Version 1.7 - Phase 2 - owner: Nirmeen (writes the mocks) - main reader: Sama (writes the adapters)
 
 This file is the single agreement between the mock servers in `mocks/` and the adapters in `biller_integration/`.
 The brief only describes the billers' behaviour. The field names, paths and codes below are **our own design decisions**.
@@ -31,6 +31,8 @@ If something must change, open a Pull Request on this file and get Sama's approv
 | SMS provider | `sms-mock` | 9004 | REST, JSON |
 
 Inside docker compose the app reaches a mock by service name (`http://electroco-mock:9001`). From the host use `http://localhost:9001`.
+
+In `docker-compose.yml` the mock ports are published on `127.0.0.1` only (`127.0.0.1:9001:9001` and so on), as required by section 0.
 
 Variables to add to `.env.example` (dummy values only):
 
@@ -287,7 +289,7 @@ A payment **above** the bill amount is rejected (`4002`). A payment equal to or 
 
 ### 5.3 GetPaymentStatus
 
-Request element `aqua:PaymentStatusRequest` with `aqua:TransactionRef`. Response element `aqua:PaymentStatusResponse` with `ResultCode`, `ResultMessage` and `Status` (`PAID`, `REFUSED` or `NOT_FOUND`). An unknown reference is **not** an error: the answer is `ResultCode` `0000` with `Status` `NOT_FOUND`.
+Request element `aqua:PaymentStatusRequest` with `aqua:TransactionRef`. Response element `aqua:PaymentStatusResponse` with `ResultCode`, `ResultMessage` and `Status` (`PAID`, `REFUSED` or `NOT_FOUND`). When `Status` is `PAID`, the response also has `AquaTransactionId` (added in v1.7). An unknown reference is **not** an error: the answer is `ResultCode` `0000` with `Status` `NOT_FOUND`.
 
 ### 5.4 Result codes
 
@@ -300,7 +302,7 @@ Request element `aqua:PaymentStatusRequest` with `aqua:TransactionRef`. Response
 | `4004` | PAYMENT_REJECTED | Default in `refuse` mode |
 | `5000` | INTERNAL_ERROR | Server problem |
 
-Malformed XML returns HTTP 400. `down` mode returns HTTP 503.
+Every result code in this table, including `4001`, is returned with HTTP 200 inside the XML answer. Only malformed XML (HTTP 400) and `down` mode (HTTP 503) use other HTTP statuses.
 
 ## 6. TopUpNet (mobile top-up, REST, asynchronous)
 
@@ -488,3 +490,46 @@ Habiba and Sama should test both the "recorded" and the "not recorded" paths. Th
 - How many SMS requests hard case 5 expects in `/_control/requests`: 4 (first attempt plus 3 retries, the suggested reading of "retried 3 times") or 3. Decide with Sama and write the number in the test.
 - Business day for the daily limit: Cairo midnight or UTC. It affects the tests with the fake clock. Settlement files use UTC dates either way.
 - Real timing of the TopUpNet callback in the demo: Nirmeen sets it with `callback_delay_seconds`.
+
+## 12. Implementation decisions (v1.7)
+
+These points were not fixed in v1.6. They describe how the mocks in `mocks/` behave, and adapters and tests may rely on them.
+
+### 12.1 All mocks
+
+- `POST /_control/behavior` replaces the whole mode: a field that is not sent goes back to its default (`delay_seconds` 12, `hang_seconds` 30, `recorded_result` `paid`, `error_code` the biller's default, `applies_to` `payments`).
+- Three settings are sticky and change only when their key is sent: `normal_delay_seconds` (AquaCo), `callback_delay_seconds` and `callback_result` (TopUpNet). `null` sets `normal_delay_seconds` back to random 2 to 4 seconds, and sets the TopUpNet settings back to `3` and `success`. `POST /_control/reset` restores all of them to their startup values.
+- An invalid control body (not JSON, unknown field, wrong type, a number sent as a string) returns `400 {"error_code":"INVALID_REQUEST"}`. A mode the mock does not support also returns `400`. ElectroCo and AquaCo support `normal`, `delay`, `drop_response`, `drop_request`, `refuse` and `down`; TopUpNet supports the same plus `duplicate_callback`; the SMS mock supports `normal`, `delay` and `down`.
+- `POST /_control/reset` never resets the id counters: after a reset the next id continues (for example `EC-TX-000004`), so a mock never reuses a `biller_transaction_id` that PayLink may already have stored. Restarting a container does restart the counters, so use `docker compose down -v` to wipe the PayLink database at the same time.
+- In `drop_response` and `drop_request` the mock answers an empty `504` after `hang_seconds`. The request log shows `response_status: null` for these requests.
+- A second `POST /_control/settlement/tamper` for the same `date` replaces the first one. Unknown fields in a tamper body return `400`.
+- Order of checks when a biller payment is created: `down` (503), then request validation (400), then the unknown meter or subscriber check (TopUpNet: the phone check), then idempotency (a known reference gets its first answer again in every mode except `down`, with no new id and no new callback), then the behavior mode. The SMS mock has no idempotency (section 12.5).
+
+### 12.2 ElectroCo
+
+- A well-formed amount that differs from the bill, including `"0.00"`, is `REFUSED` with `AMOUNT_MISMATCH`, not `400`.
+- The status query of a refused payment answers `{"status": "REFUSED", "reference": "...", "error_code": "..."}`.
+- Only API v1 is implemented in the mock for now. API v2 (section 4) comes with the change request.
+
+### 12.3 AquaCo
+
+- Every business result, including `4001` (unknown subscriber), is HTTP 200 with the code in `ResultCode`.
+- Malformed XML, an XML document with a DTD (`<!DOCTYPE`), an unknown operation or a missing or invalid field returns HTTP 400 with an empty body. The `Content-Type` header is not checked.
+- The normal delay applies to every answered GetBill, PayBill and GetPaymentStatus, also in `refuse` mode, for an unknown subscriber and for idempotent repeats. In `delay` mode a new PayBill waits `delay_seconds` instead of the normal delay; GetBill and GetPaymentStatus wait `delay_seconds` only when `applies_to` is `all`.
+- A payment equal to or below the bill is accepted, including `0.00`; PayLink checks its own minimum.
+- `GetPaymentStatus` returns `AquaTransactionId` when `Status` is `PAID` (section 5.3).
+
+### 12.4 TopUpNet
+
+- `callback_result: "none"` sends no callback, but the top-up still becomes `SUCCESS` after `callback_delay_seconds`, in the status query and in the settlement file.
+- `duplicate_callback` sends the two identical callbacks one right after the other.
+- The callback `timestamp` is the moment the callback is due: creation time plus `callback_delay_seconds`.
+- A callback that is already scheduled is always sent, even after a later behavior change or reset.
+- The `INVALID_REQUEST` checks run before the phone check, so a request with both problems gets `INVALID_REQUEST`. The phone number must use ASCII digits. `callback_url` must start with `http://` or `https://`.
+
+### 12.5 SMS provider
+
+- No idempotency: every accepted send creates a new message with a new `message_id`, even with the same `reference`.
+- `reference` is optional (absent or `null`). `to` and `message` must be non-empty strings, otherwise `400 {"error_code": "INVALID_REQUEST"}`.
+- In `delay` mode the message is accepted (and listed by `GET /sms/messages`) before the wait.
+- `POST /_control/reset` also clears the accepted messages. `GET /sms/messages` is never delayed and is not written to the request log.
