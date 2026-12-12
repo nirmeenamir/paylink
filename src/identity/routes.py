@@ -1,31 +1,29 @@
 from fastapi import APIRouter
-from .schema import UserCreate, LoginRequest, BlockRequest, ReadUser, UserResponse
-from .security import create_token, decode_token, verify_password, hash_password
-from .dependency import *
-from fastapi.responses import JSONResponse
 
+from .dependency import CurrentUser, SessionDB
+from .schema import LoginRequest, UserCreate, UserResponse
 
 auth_router = APIRouter(prefix="/auth", tags=["auth"])
 user_router = APIRouter(prefix="/user", tags=["user"])
 
 
 @auth_router.post("/register")
-async def register(data: UserCreate) -> UserResponse:
+async def register(data: UserCreate,  db: SessionDB) -> UserResponse:
     return None
 
 
 @auth_router.post("/login")
-async def login():
+async def login(data: LoginRequest, db: SessionDB):
     return {"status": "login"}
+
+
+@user_router.get("/me")
+async def read_me(data: CurrentUser, db: SessionDB):
+    return None
 
 
 @user_router.get("/{user_id}")
 async def read_user(user_id: int):
-    return None
-
-
-@user_router.get("/me")
-async def read_me():
     return None
 
 

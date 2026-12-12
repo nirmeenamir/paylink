@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 
-from src.shared.error_handlers import register_error_handlers
 from src.identity.routes import identity_router
+from src.shared.error_handlers import register_error_handlers
 
 app = FastAPI(title="PayLink")
 register_error_handlers(app)

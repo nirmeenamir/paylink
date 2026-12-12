@@ -1,4 +1,5 @@
 import pytest
+
 from src.identity.schema import CreateUser
 
 
