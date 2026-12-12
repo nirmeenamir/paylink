@@ -48,3 +48,4 @@ Ports are owned by the module that calls them. For example, the `BillerAdapter` 
 ## Revisit when
  
 The load grows far beyond the target, or parts of the system need to be released independently by separate teams. Before splitting the money path further, a safe replacement for the single transaction must be designed.
+ 

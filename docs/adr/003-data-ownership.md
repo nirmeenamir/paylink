@@ -60,4 +60,3 @@ Option B.
 ## Revisit when
  
 A module needs its own database, or security rules require database permissions per module.
- 
