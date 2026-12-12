@@ -1,8 +1,6 @@
-from src.identity.service import register, login, get_user, activate_user, block_user, unblock_user, verify_user
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select 
+from sqlalchemy import select
 
-import pytest
+from src.identity.service import register
 
 # --------------------------------------------------------------------------
 # Test Register
