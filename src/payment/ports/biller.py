@@ -1,10 +1,14 @@
 from __future__ import annotations
+
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
+
 from src.shared.errors import AppError
 from src.shared.money import Money
+
+
 class BillerUnavailableError(AppError):
     """Raised by inquire_bill when the biller does not answer or answers
     something unreadable. Payment calls never raise it: they return a
@@ -42,7 +46,7 @@ class BillerResult:
 @dataclass(frozen=True, slots=True)
 class BillerCallback:
     reference: str
-    outcome: BillerOutcome  # CONFIRMED or REFUSED
+    outcome: BillerOutcome
     biller_transaction_id: str | None = None
     error_code: str | None = None
 

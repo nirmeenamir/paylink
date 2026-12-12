@@ -1,9 +1,12 @@
 from __future__ import annotations
+
 import logging
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
+
 import httpx2 as httpx
+
 from src.payment.ports.biller import (
     BillerCallback,
     BillerOutcome,
@@ -14,6 +17,7 @@ from src.payment.ports.biller import (
 )
 from src.shared.errors import BadRequestError, NotFoundError
 from src.shared.money import Money
+
 logger = logging.getLogger(__name__)
 class _ElectroCoV1:
     """API v1: amounts are pound strings ("350.00"), no signature."""
