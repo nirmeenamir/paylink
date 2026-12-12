@@ -1,18 +1,17 @@
-"""BillerAdapter port.
-
-Owned by Payment Processing (ADR-001). Concrete adapters live in
-src/biller_integration and implement this Protocol. Payment never imports them.
-"""
-
 from __future__ import annotations
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
-
+from src.shared.errors import AppError
 from src.shared.money import Money
-
+class BillerUnavailableError(AppError):
+    """Raised by inquire_bill when the biller does not answer or answers
+    something unreadable. Payment calls never raise it: they return a
+    BillerResult (TIMEOUT, REFUSED, ...) instead."""
+    status_code = 503
+    code = "BILLER_UNAVAILABLE"
+    message = "The biller is not available right now. Please try again later."
 
 class BillerOutcome(StrEnum):
     CONFIRMED = "CONFIRMED"
