@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import pytest
+
+from src.core.config import FraudSettings
 from src.fraud.domain.blocked_account import BlockedAccountRule
 from src.fraud.domain.chain import FraudChain
 from src.fraud.domain.daily_limit import DailyLimitRule
 from src.fraud.domain.models import FraudRequest, FraudResult
 from src.fraud.domain.rule import FraudRule
 from src.fraud.domain.velocity import VelocityRule
-
-from src.core.config import FraudSettings
 from src.shared.money import Money
 from tests.fakes.clock import FakeClock
 from tests.fakes.fraud_ports import FakeAccountDirectory, FakeLimits, FakePaymentHistory

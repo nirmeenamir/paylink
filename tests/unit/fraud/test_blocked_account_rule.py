@@ -5,9 +5,9 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+
 from src.fraud.domain.blocked_account import BlockedAccountRule
 from src.fraud.domain.models import FraudRequest
-
 from src.shared.money import Money
 from tests.fakes.clock import FakeClock
 from tests.fakes.fraud_ports import FakeAccountDirectory

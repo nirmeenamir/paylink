@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
+
 from src.fraud.domain.models import FraudResult
 
 pytestmark = pytest.mark.unit

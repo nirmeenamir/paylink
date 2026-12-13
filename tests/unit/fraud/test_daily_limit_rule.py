@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import pytest
+
 from src.fraud.domain.daily_limit import DailyLimitRule
 from src.fraud.domain.models import FraudRequest
-
 from src.shared.money import Money
 from tests.fakes.clock import FakeClock
 from tests.fakes.fraud_ports import FakeLimits, FakePaymentHistory

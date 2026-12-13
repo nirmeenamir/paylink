@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from src.fraud.domain.models import FraudRequest
-from src.fraud.domain.velocity import VelocityRule
 
 from src.core.config import FraudSettings
+from src.fraud.domain.models import FraudRequest
+from src.fraud.domain.velocity import VelocityRule
 from src.shared.money import Money
 from tests.fakes.clock import FakeClock
 from tests.fakes.fraud_ports import FakeAccountDirectory, FakePaymentHistory
