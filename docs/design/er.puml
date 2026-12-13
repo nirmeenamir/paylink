@@ -155,12 +155,17 @@ entity "notifications" as notifications {
   --
   * user_id : uuid <<FK>>
   * payment_id : uuid <<FK>>
+  * event_id : uuid
   * channel : notification_channel
   * template : varchar(64)
   * status : notification_status = 'PENDING'
   * attempts : smallint = 0
   * created_at : timestamptz = now()
 }
+
+note bottom of notifications
+  (event_id, channel) is unique.
+end note
 
 ' ===================== reconciliation =====================
 
