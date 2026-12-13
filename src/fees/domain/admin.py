@@ -11,11 +11,12 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
+from src.fees.domain.config import FeeRuleConfig
 from src.fees.domain.ports import AuditPort, FeeRuleRepository, LimitConfigRepository
 from src.shared.errors import NotFoundError
 from src.shared.money import Money
 
-_LEVELS = ("basic", "verified")
+_LEVELS = ("basic", "verified")  # from the lowest to the highest
 
 
 class FeeAdminService:
@@ -26,6 +27,7 @@ class FeeAdminService:
         self._limits = limits
         self._audit = audit
 
+    # ------------------------------------------------------------------ limits
     async def update_limits(
         self,
         *,
@@ -38,42 +40,48 @@ class FeeAdminService:
         current = await self._limits.get(verification_level)
         if current is None:
             raise NotFoundError(f"no limits for level {verification_level}")
-        if daily_limit <= 0:
-            raise ValueError("daily_limit must be positive")
-        if min_payment <= 0:
-            raise ValueError("min_payment must be positive")
-        if max_payment < min_payment:
-            raise ValueError("max_payment must not be below min_payment")
-        if verification_level in _LEVELS:
-            index = _LEVELS.index(verification_level)
-            if index > 0:
-                lower = await self._limits.get(_LEVELS[index - 1])
-                if lower is not None and daily_limit < lower.daily_limit:
-                    raise ValueError("a higher level cannot have a lower daily limit")
-            if index < len(_LEVELS) - 1:
-                higher = await self._limits.get(_LEVELS[index + 1])
-                if higher is not None and daily_limit > higher.daily_limit:
-                    raise ValueError("a lower level cannot have a higher daily limit")
+        await self._validate_limits(verification_level, daily_limit, min_payment, max_payment)
 
         updated = replace(
             current, daily_limit=daily_limit, min_payment=min_payment, max_payment=max_payment
-        )
-        reason = _describe(
-            [
-                ("daily_limit", current.daily_limit, updated.daily_limit),
-                ("min_payment", current.min_payment, updated.min_payment),
-                ("max_payment", current.max_payment, updated.max_payment),
-            ]
         )
         await self._audit.record(
             action="limit_config.updated",
             entity_type="limit_config",
             entity_id=current.id,
             actor_id=actor_id,
-            reason=reason,
+            reason=_describe(
+                [
+                    ("daily_limit", current.daily_limit, updated.daily_limit),
+                    ("min_payment", current.min_payment, updated.min_payment),
+                    ("max_payment", current.max_payment, updated.max_payment),
+                ]
+            ),
         )
         await self._limits.save(updated)
 
+    async def _validate_limits(
+        self, level: str, daily_limit: Money, min_payment: Money, max_payment: Money
+    ) -> None:
+        if daily_limit <= 0:
+            raise ValueError("daily_limit must be positive")
+        if min_payment <= 0:
+            raise ValueError("min_payment must be positive")
+        if max_payment < min_payment:
+            raise ValueError("max_payment must not be below min_payment")
+        if level not in _LEVELS:
+            return
+        index = _LEVELS.index(level)
+        if index > 0:
+            lower = await self._limits.get(_LEVELS[index - 1])
+            if lower is not None and daily_limit < lower.daily_limit:
+                raise ValueError("a higher level cannot have a lower daily limit")
+        if index < len(_LEVELS) - 1:
+            higher = await self._limits.get(_LEVELS[index + 1])
+            if higher is not None and daily_limit > higher.daily_limit:
+                raise ValueError("a lower level cannot have a higher daily limit")
+
+    # ---------------------------------------------------------------- fee rule
     async def update_fee_rule(
         self,
         *,
@@ -87,9 +95,7 @@ class FeeAdminService:
         tier_low_fee: Money | None = None,
         tier_high_fee: Money | None = None,
     ) -> None:
-        current = await self._rules.get_by_service(service_id)
-        if current is None:
-            raise NotFoundError(f"no fee rule for service {service_id}")
+        current = await self._rule_for(service_id)
         updated = replace(
             current,
             fee_type=fee_type,
@@ -101,56 +107,60 @@ class FeeAdminService:
             tier_high_fee=tier_high_fee,
         )
         updated.to_rule()  # raises ValueError if the new values are not valid
-        reason = _describe(
-            [
-                ("fee_type", current.fee_type, updated.fee_type),
-                ("fixed_amount", current.fixed_amount, updated.fixed_amount),
-                ("percentage", current.percentage, updated.percentage),
-                ("min_fee", current.min_fee, updated.min_fee),
-                ("tier_threshold", current.tier_threshold, updated.tier_threshold),
-                ("tier_low_fee", current.tier_low_fee, updated.tier_low_fee),
-                ("tier_high_fee", current.tier_high_fee, updated.tier_high_fee),
-            ]
+        await self._save_rule(
+            actor_id,
+            "fee_rule.updated",
+            updated,
+            _describe(
+                [
+                    ("fee_type", current.fee_type, updated.fee_type),
+                    ("fixed_amount", current.fixed_amount, updated.fixed_amount),
+                    ("percentage", current.percentage, updated.percentage),
+                    ("min_fee", current.min_fee, updated.min_fee),
+                    ("tier_threshold", current.tier_threshold, updated.tier_threshold),
+                    ("tier_low_fee", current.tier_low_fee, updated.tier_low_fee),
+                    ("tier_high_fee", current.tier_high_fee, updated.tier_high_fee),
+                ]
+            ),
         )
-        await self._audit.record(
-            action="fee_rule.updated",
-            entity_type="fee_rule",
-            entity_id=current.id,
-            actor_id=actor_id,
-            reason=reason,
-        )
-        await self._rules.save(updated)
 
+    # -------------------------------------------------------------- promotions
     async def set_promotion(
         self, *, actor_id: UUID, service_id: UUID, start: date, end: date
     ) -> None:
-        current = await self._rules.get_by_service(service_id)
-        if current is None:
-            raise NotFoundError(f"no fee rule for service {service_id}")
+        current = await self._rule_for(service_id)
         updated = replace(current, promo_start=start, promo_end=end)
         updated.to_rule()  # raises ValueError if the dates are not valid
-        await self._audit.record(
-            action="fee_rule.promotion_set",
-            entity_type="fee_rule",
-            entity_id=current.id,
-            actor_id=actor_id,
-            reason=f"promotion {start.isoformat()} to {end.isoformat()}",
+        await self._save_rule(
+            actor_id,
+            "fee_rule.promotion_set",
+            updated,
+            f"promotion {start.isoformat()} to {end.isoformat()}",
         )
-        await self._rules.save(updated)
 
     async def clear_promotion(self, *, actor_id: UUID, service_id: UUID) -> None:
-        current = await self._rules.get_by_service(service_id)
-        if current is None:
-            raise NotFoundError(f"no fee rule for service {service_id}")
+        current = await self._rule_for(service_id)
         updated = replace(current, promo_start=None, promo_end=None)
+        await self._save_rule(actor_id, "fee_rule.promotion_cleared", updated, "promotion removed")
+
+    # ----------------------------------------------------------------- helpers
+    async def _rule_for(self, service_id: UUID) -> FeeRuleConfig:
+        rule = await self._rules.get_by_service(service_id)
+        if rule is None:
+            raise NotFoundError(f"no fee rule for service {service_id}")
+        return rule
+
+    async def _save_rule(
+        self, actor_id: UUID, action: str, rule: FeeRuleConfig, reason: str
+    ) -> None:
         await self._audit.record(
-            action="fee_rule.promotion_cleared",
+            action=action,
             entity_type="fee_rule",
-            entity_id=current.id,
+            entity_id=rule.id,
             actor_id=actor_id,
-            reason="promotion removed",
+            reason=reason,
         )
-        await self._rules.save(updated)
+        await self._rules.save(rule)
 
 
 def _describe(changes: list[tuple[str, object, object]]) -> str:
