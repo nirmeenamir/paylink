@@ -7,6 +7,8 @@ Copy these into the repo root (keep the same paths):
 Run (the repo already has pytest.ini: replace it with this one, it keeps pythonpath = .):
 
     pip install -r requirements-test.txt
+    # load tests only (heavy: locust/gevent):
+    pip install -r requirements-load.txt
     pytest                                   # everything
     pytest -m hard_case                      # the 8 hard cases
     pytest --cov --cov-config=.coveragerc    # coverage (domain/ only, fail under 70)

@@ -24,5 +24,56 @@ services:
       timeout: 5s
       retries: 5
 
+  electroco-mock:
+    build:
+      context: .
+      dockerfile: mocks/Dockerfile
+    command: ["uvicorn", "mocks.electroco.app:app", "--host", "0.0.0.0", "--port", "9001"]
+    ports:
+      - "127.0.0.1:9001:9001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9001/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  aquaco-mock:
+    build:
+      context: .
+      dockerfile: mocks/Dockerfile
+    command: ["uvicorn", "mocks.aquaco.app:app", "--host", "0.0.0.0", "--port", "9002"]
+    environment:
+      AQUACO_FAST: ${AQUACO_FAST:-false}
+    ports:
+      - "127.0.0.1:9002:9002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9002/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  topupnet-mock:
+    build:
+      context: .
+      dockerfile: mocks/Dockerfile
+    command: ["uvicorn", "mocks.topupnet.app:app", "--host", "0.0.0.0", "--port", "9003"]
+    ports:
+      - "127.0.0.1:9003:9003"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9003/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  sms-mock:
+    build:
+      context: .
+      dockerfile: mocks/Dockerfile
+    command: ["uvicorn", "mocks.sms.app:app", "--host", "0.0.0.0", "--port", "9004"]
+    ports:
+      - "127.0.0.1:9004:9004"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9004/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   pgdata:
