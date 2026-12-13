@@ -1,0 +1,32 @@
+"""What the fees admin needs: storage for the settings and the audit log."""
+
+from __future__ import annotations
+
+from typing import Protocol
+from uuid import UUID
+
+from src.fees.domain.config import FeeRuleConfig, LimitConfig
+
+
+class FeeRuleRepository(Protocol):
+    async def get_by_service(self, service_id: UUID) -> FeeRuleConfig | None: ...
+
+    async def save(self, config: FeeRuleConfig) -> None: ...
+
+
+class LimitConfigRepository(Protocol):
+    async def get(self, verification_level: str) -> LimitConfig | None: ...
+
+    async def save(self, config: LimitConfig) -> None: ...
+
+
+class AuditPort(Protocol):
+    async def record(
+        self,
+        *,
+        action: str,
+        entity_type: str,
+        entity_id: UUID | None = None,
+        actor_id: UUID | None = None,
+        reason: str | None = None,
+    ) -> object: ...
