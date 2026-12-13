@@ -11,7 +11,7 @@ Rules for the team:
 | # | Feature | Owner | Red commit | Green commit | Refactor commit |
 |---|---------|-------|------------|--------------|-----------------|
 | 1 | Fee strategies, promotion and commission | Habiba | `f908a03` | `36c79f6` | `f27745e` |
-| 2 | Fraud chain (daily limit, velocity, blocked account) | Habiba | TODO | TODO | TODO |
+| 2 | Fraud chain (daily limit, velocity, blocked account) | Habiba | `8ab9394` | `1904907` | `0230480` |
 | 3 | TODO (Abdallah: idempotency or payment state machine) | Abdallah | TODO | TODO | TODO |
 
 ## 1. Fee strategies, promotion and commission
@@ -44,6 +44,32 @@ Coverage of `src/fees/domain`: 99%.
 
 ## 2. Fraud chain
 
-TODO (fill in after the Fraud work).
+- Requirements: FR-18 (daily limit rejected with a clear reason), FR-19 (more than 5 payments in 60 seconds blocks the account for 10 minutes), FR-21 (blocked accounts cannot pay); brief section 2.6.
+- Tests: `tests/unit/fraud/` (31 tests) and the in-memory fakes in `tests/fakes/fraud_ports.py` (they use `FakeClock`, so no test waits for real time).
+- Code: `src/fraud/domain/` (`rule.py`, `daily_limit.py`, `velocity.py`, `blocked_account.py`, `chain.py`, `models.py`, `ports.py`, `codes.py`).
+
+**Red** (`8ab9394`): the tests were added with no implementation.
+Running `pytest tests/unit/fraud -q` fails at collection:
+
+```
+ModuleNotFoundError: No module named 'src.fraud.domain.models'
+ERROR tests/unit/fraud/test_blocked_account_rule.py
+ERROR tests/unit/fraud/test_daily_limit_rule.py
+ERROR tests/unit/fraud/test_fraud_chain.py
+ERROR tests/unit/fraud/test_fraud_result.py
+ERROR tests/unit/fraud/test_velocity_rule.py
+5 errors
+```
+
+**Green** (`1904907`): the simplest implementation that passes: a chain of responsibility
+(`FraudRule` with `set_next`, `FraudChain`) with `DailyLimitRule`, `VelocityRule` and
+`BlockedAccountRule`. Result: `31 passed`.
+
+**Refactor** (`0230480`): behaviour unchanged, tests still `31 passed`.
+- Rejection reasons became a named `FraudCode` enum instead of repeated strings.
+- `FraudChain` builds its links with `itertools.pairwise`.
+- A small follow-up commit (`7750b8d`) only sorted the imports in the test files for the linter.
+
+Coverage of `src/fraud/domain`: about 95%.
 
 ## 3. TODO
