@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from src.fraud.domain.codes import FraudCode
 from src.fraud.domain.models import FraudRequest, FraudResult
 from src.fraud.domain.ports import AccountDirectory, Clock, PaymentHistory
 from src.fraud.domain.rule import FraudRule
@@ -35,7 +36,7 @@ class VelocityRule(FraudRule):
                 request.user_id, now + self._block, "velocity rule"
             )
             return FraudResult.rejected(
-                "VELOCITY_EXCEEDED",
+                FraudCode.VELOCITY_EXCEEDED,
                 "Too many payments in a short time. The account is blocked for a while",
             )
         return FraudResult.ok()

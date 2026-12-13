@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.fraud.domain.codes import FraudCode
 from src.fraud.domain.models import FraudRequest, FraudResult
 from src.fraud.domain.ports import Clock, LimitsProvider, PaymentHistory
 from src.fraud.domain.rule import FraudRule
@@ -20,7 +21,7 @@ class DailyLimitRule(FraudRule):
         already_paid = await self._history.total_paid_on(request.user_id, today)
         if already_paid + request.amount > limit:
             return FraudResult.rejected(
-                "DAILY_LIMIT_EXCEEDED",
+                FraudCode.DAILY_LIMIT_EXCEEDED,
                 f"Daily limit of {limit} EGP would be exceeded",
             )
         return FraudResult.ok()
