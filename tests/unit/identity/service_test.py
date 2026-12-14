@@ -1,20 +1,22 @@
+import pytest
 from sqlalchemy import select
 
+from src.identity.models import User
 from src.identity.service import register
 
-# --------------------------------------------------------------------------
-# Test Register
-# --------------------------------------------------------------------------
 
+@pytest.mark.asyncio
+async def test_basic_register(db_session, user_sample):
+    await register(
+        db_session,
+        user_sample.name,
+        user_sample.phone,
+        user_sample.email,
+        user_sample.password,
+    )
 
-def test_basic_register(db_session, user_sample):
+    users = (await db_session.scalars(select(User))).all()
 
-    register(db_session,
-             user_sample.name,
-             user_sample.phone,
-             user_sample.email,
-             user_sample.password
-             )
-    user = db_session.scalars(select(User)).all()
-
-    assert user.size == 1
+    assert len(users) == 1
+    assert users[0].name == user_sample.name
+    assert users[0].email == user_sample.email

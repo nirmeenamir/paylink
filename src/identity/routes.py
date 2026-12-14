@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter
 
 from .dependency import CurrentUser, SessionDB
@@ -23,7 +25,7 @@ async def read_me(data: CurrentUser, db: SessionDB):
 
 
 @user_router.get("/{user_id}")
-async def read_user(user_id: int):
+async def read_user(user_id: UUID):
     return None
 
 
