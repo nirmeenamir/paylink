@@ -37,6 +37,13 @@ class Token(BaseModel):
     token_type: str
 
 
+class TokenPayload(BaseModel):
+    sub: str
+    role: str
+    exp: datetime
+    iat: datetime
+
+
 class UserResponse(BaseModel):
     id: int
     name: str

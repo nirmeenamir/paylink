@@ -14,6 +14,8 @@ from src.core.clock import SystemClock
 from src.identity.models import UserRole
 from src.shared.errors import UnauthorizedError
 
+from .schema import TokenPayload
+
 
 class AuthSettings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -47,13 +49,15 @@ def verify_password(password: str, hashed_password: str) -> bool:
 
 def create_token(user_id: UUID, user_role: UserRole | str) -> str:
     now = _clock.now()
-    payload = {
-        "sub": str(user_id),
-        "role": str(user_role),
-        "iat": now,
-        "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
-    }
-    return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
+    payload = TokenPayload(
+        sub=str(user_id),
+        role=str(user_role),
+        iat=now,
+        exp=now + timedelta(minutes=settings.access_token_expire_minutes),
+    )
+    return jwt.encode(payload,
+                      settings.secret_key,
+                      algorithm=settings.algorithm)
 
 
 def decode_token(token: str) -> dict[str, Any]:
