@@ -1,22 +1,256 @@
+"""Identity service contracts. Each test needs a fresh async db_session."""
+from uuid import uuid4
+
 import pytest
-from sqlalchemy import select
+import pytest_asyncio
+from sqlalchemy import func, select
 
-from src.identity.models import User
-from src.identity.service import register
+from src.identity import service
+from src.identity.models import User, UserRole
+from src.identity.schema import Token, UserResponse
+from src.identity.security import decode_token, hash_password, verify_password
+from src.shared.errors import ConflictError, UnauthorizedError
+
+pytestmark = pytest.mark.asyncio
+
+ACTIONS = (
+    service.activate_user,
+    service.block_user,
+    service.unblock_user,
+    service.verify_user,
+)
+OPERATIONS = (service.get_user, *ACTIONS)
 
 
-@pytest.mark.asyncio
-async def test_basic_register(db_session, user_sample):
-    await register(
-        db_session,
-        user_sample.name,
-        user_sample.phone,
-        user_sample.email,
-        user_sample.password,
+@pytest.fixture
+def details(user_sample):
+    return {
+        "name": user_sample.name,
+        "phone": user_sample.phone,
+        "email": user_sample.email,
+        "password": user_sample.password,
+    }
+
+
+@pytest_asyncio.fixture
+async def customer(db_session, details):
+    user = User(
+        full_name=details["name"],
+        phone=details["phone"],
+        email=details["email"],
+        password_hash=hash_password(details["password"]),
     )
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    return user
 
-    users = (await db_session.scalars(select(User))).all()
 
-    assert len(users) == 1
-    assert users[0].name == user_sample.name
-    assert users[0].email == user_sample.email
+@pytest_asyncio.fixture
+async def admin(db_session, customer):
+    # Seed an authorized actor directly, without testing role assignment here.
+    user = User(
+        full_name="Test Admin",
+        phone="01000000002",
+        email="admin@example.org",
+        password_hash=customer.password_hash,
+        role=UserRole.ADMIN,
+    )
+    db_session.add(user)
+    await db_session.commit()
+    await db_session.refresh(user)
+    return user
+
+
+async def count_users(session):
+    return await session.scalar(select(func.count()).select_from(User))
+
+
+def assert_public_user(response, user_id):
+    assert isinstance(response, UserResponse)
+    assert response.id == user_id
+    assert {"password", "password_hash"}.isdisjoint(response.model_dump())
+
+
+def assert_auth_result(result, user_id):
+    token, response = result
+    assert isinstance(token, Token)
+    assert token.token_type == "bearer"
+    assert decode_token(token.access_token)["sub"] == str(user_id)
+    assert_public_user(response, user_id)
+
+
+# Registration
+
+async def test_basic_register(db_session, details):
+    result = await service.register(db_session, **details)
+    user = (await db_session.scalars(select(User))).one()
+
+    assert user.full_name == details["name"]
+    assert user.phone == details["phone"]
+    assert user.email == details["email"]
+    assert user.password_hash != details["password"]
+    assert verify_password(details["password"], user.password_hash)
+    assert_auth_result(result, user.id)
+
+
+@pytest.mark.parametrize(
+    "changes, code",
+    [
+        ({"email": "another@example.org"}, "PHONE_NUMBER_EXISTS"),
+        ({"phone": "01000000003"}, "EMAIL_EXISTS"),
+    ],
+)
+async def test_duplicate_registration(db_session, customer, details, changes, code):
+    original_id = customer.id
+    with pytest.raises(ConflictError) as error:
+        await service.register(db_session, **(details | changes))
+    assert error.value.code == code
+    assert await count_users(db_session) == 1
+    assert await db_session.get(User, original_id) is not None
+
+    # The caller can reuse the session after a failed insert.
+    await service.register(
+        db_session,
+        **(details | {"phone": "01000000004", "email": "new@example.org"}),
+    )
+    assert await count_users(db_session) == 2
+
+
+async def test_repeated_registration(db_session, customer, details):
+    with pytest.raises(ConflictError):
+        await service.register(db_session, **details)
+    assert await count_users(db_session) == 1
+
+
+@pytest.mark.parametrize("field", ["name", "phone", "email", "password"])
+@pytest.mark.parametrize("value", [None, "", "   "])
+async def test_register_missing_value(db_session, details, field, value):
+    with pytest.raises(ValueError):
+        await service.register(db_session, **(details | {field: value}))
+    assert await count_users(db_session) == 0
+
+
+async def test_invalid_email(db_session, details):
+    with pytest.raises(ValueError):
+        await service.register(db_session, **(details | {"email": "bad-address"}))
+    assert await count_users(db_session) == 0
+
+
+async def test_token_failure_rolls_back(db_session, details, monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("signing failed")
+
+    monkeypatch.setattr(service, "create_token", fail)
+    with pytest.raises(RuntimeError, match="signing failed"):
+        await service.register(db_session, **details)
+    assert await count_users(db_session) == 0
+
+
+# Login
+
+async def test_login(db_session, customer, details):
+    result = await service.login(db_session, customer.phone, details["password"])
+    assert_auth_result(result, customer.id)
+    assert await count_users(db_session) == 1
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [("phone", "01000000009"), ("password", "WrongPassword123")],
+)
+async def test_invalid_credentials(db_session, customer, details, field, value):
+    credentials = {"phone": customer.phone, "password": details["password"]}
+    credentials[field] = value
+    with pytest.raises(UnauthorizedError):
+        await service.login(db_session, **credentials)
+
+
+@pytest.mark.parametrize("field", ["phone", "password"])
+@pytest.mark.parametrize("value", [None, "", "   "])
+async def test_login_missing_value(db_session, details, field, value):
+    credentials = {key: details[key] for key in ("phone", "password")}
+    credentials[field] = value
+    with pytest.raises(ValueError):
+        await service.login(db_session, **credentials)
+
+
+# Lookup and authorization. Resolve project-specific errors inside the tests
+# so a missing exception class does not prevent registration test collection.
+
+async def test_get_own_user(db_session, customer):
+    result = await service.get_user(db_session, customer.id, actor=customer)
+    assert_public_user(result, customer.id)
+
+
+async def test_admin_get_user(db_session, customer, admin):
+    result = await service.get_user(db_session, customer.id, actor=admin)
+    assert_public_user(result, customer.id)
+
+
+@pytest.mark.parametrize("operation", OPERATIONS)
+async def test_unknown_user(db_session, admin, operation):
+    from src.shared.errors import NotFoundError
+
+    with pytest.raises(NotFoundError):
+        await operation(db_session, uuid4(), actor=admin)
+
+
+@pytest.mark.parametrize("operation", OPERATIONS)
+async def test_missing_user_id(db_session, admin, operation):
+    with pytest.raises(ValueError):
+        await operation(db_session, None, actor=admin)
+
+
+@pytest.mark.parametrize("operation", OPERATIONS)
+async def test_missing_actor(db_session, customer, operation):
+    with pytest.raises(UnauthorizedError):
+        await operation(db_session, customer.id, actor=None)
+
+
+@pytest.mark.parametrize("operation", OPERATIONS)
+async def test_customer_cannot_manage_another_user(db_session, customer, admin, operation):
+    from src.shared.errors import ForbiddenError
+
+    with pytest.raises(ForbiddenError):
+        await operation(db_session, admin.id, actor=customer)
+
+
+# Lifecycle. Adapt these three attribute names if User uses a status enum.
+
+@pytest.mark.parametrize(
+    "operation, field, initial, expected",
+    [
+        (service.activate_user, "is_active", False, True),
+        (service.block_user, "is_blocked", False, True),
+        (service.unblock_user, "is_blocked", True, False),
+        (service.verify_user, "is_verified", False, True),
+    ],
+)
+async def test_state_change_and_repeat(
+    db_session, customer, admin, operation, field, initial, expected
+):
+    user_id = customer.id
+    assert field in User.__mapper__.attrs
+    setattr(customer, field, initial)
+    await db_session.commit()
+
+    result = await operation(db_session, user_id, actor=admin)
+    assert_public_user(result, user_id)
+    await db_session.refresh(customer)
+    assert getattr(customer, field) is expected
+
+    with pytest.raises(ConflictError):
+        await operation(db_session, user_id, actor=admin)
+    await db_session.refresh(customer)
+    assert getattr(customer, field) is expected
+
+
+async def test_block_then_unblock_login(db_session, customer, admin, details):
+    user_id, phone = customer.id, customer.phone
+    await service.block_user(db_session, user_id, actor=admin)
+    with pytest.raises(UnauthorizedError):
+        await service.login(db_session, phone, details["password"])
+    await service.unblock_user(db_session, user_id, actor=admin)
+    result = await service.login(db_session, phone, details["password"])
+    assert_auth_result(result, user_id)
