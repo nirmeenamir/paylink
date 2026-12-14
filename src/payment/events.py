@@ -11,6 +11,12 @@ from src.shared.money import Money
 class PaymentEvent(DomainEvent):
     payment_id: UUID
     reference: str
+    customer_id: UUID
+    customer_phone: str
+    customer_email: str | None = None
+    biller_code: str
+    amount: Money
+    fee_amount: Money
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

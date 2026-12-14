@@ -7,10 +7,11 @@ import uuid
 
 import pytest
 
+from src.payment.events import PaymentCompleted
 from src.shared.events import DomainEvent
 from src.shared.money import Money
 from tests.fakes.audit import AuditEntry, RecordingAuditLog
-from tests.fakes.events import PaymentCompleted, RecordingEventPublisher
+from tests.fakes.events import RecordingEventPublisher
 from tests.fakes.fraud import FraudResult, StubFraudChain
 from tests.fakes.wallet import StubWalletService, WalletResult
 
@@ -115,6 +116,11 @@ def test_event_publisher_records_and_dispatches():
     event = PaymentCompleted(
         payment_id=uuid.uuid4(),
         reference="PL-20261210-000123",
+        customer_id=uuid.uuid4(),
+        customer_phone="+201000000000",
+        biller_code="ELECTROCO",
+        amount=Money("350.00"),
+        fee_amount=Money("2.50"),
         total=Money("352.50"),
     )
 
