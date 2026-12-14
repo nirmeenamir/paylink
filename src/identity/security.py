@@ -55,7 +55,7 @@ def create_token(user_id: UUID, user_role: UserRole | str) -> str:
         iat=now,
         exp=now + timedelta(minutes=settings.access_token_expire_minutes),
     )
-    return jwt.encode(payload,
+    return jwt.encode(vars(payload),
                       settings.secret_key,
                       algorithm=settings.algorithm)
 
@@ -65,7 +65,8 @@ def decode_token(token: str) -> dict[str, Any]:
         return jwt.decode(
             token,
             settings.secret_key,
-            algorithms=[settings.algorithm],
+            algorithms=settings.algorithm,
+            options={"require": ["sub", "role", "exp", "iat"]}
         )
     except jwt.InvalidTokenError as exc:
         raise UnauthorizedError(
