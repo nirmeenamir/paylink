@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from uuid import UUID, uuid4
 
 import jwt
 import pytest
 
+from src.core.clock import SystemClock
 from src.identity import security
 from src.identity.models import UserRole
 from src.identity.security import (
@@ -14,9 +15,7 @@ from src.identity.security import (
     oauth2_scheme,
     verify_password,
 )
-from src.core.clock import SystemClock
 from src.shared.errors import UnauthorizedError
-
 
 _clock = SystemClock()
 # --------------------------------------------------------------------------

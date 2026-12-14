@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 import jwt
+from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
 from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
@@ -75,6 +76,12 @@ def decode_token(token: str) -> dict[str, Any]:
         ) from exc
 
 
+def get_current_user(
+    token: Annotated[str, Depends(oauth2_scheme)],
+) -> str:
+    return token
+
+
 __all__ = [
     "AuthSettings",
     "create_token",
@@ -82,4 +89,5 @@ __all__ = [
     "hash_password",
     "oauth2_scheme",
     "verify_password",
+    "get_current_user",
 ]
