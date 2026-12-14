@@ -1,4 +1,5 @@
 """Identity service contracts. Each test needs a fresh async db_session."""
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
@@ -6,15 +7,19 @@ import pytest_asyncio
 from sqlalchemy import func, select
 
 from src.identity import service
-from src.identity.models import User, UserRole
-from src.identity.schema import Token, UserResponse
-from src.identity.security import decode_token, hash_password, verify_password
+from src.identity.models import User, UserRole, VerificationLevel
+from src.identity.schema import ReadUser, Token, UserResponse
+from src.identity.security import (
+    create_token,
+    decode_token,
+    hash_password,
+    verify_password,
+)
 from src.shared.errors import ConflictError, UnauthorizedError
 
 pytestmark = pytest.mark.asyncio
 
 ACTIONS = (
-    service.activate_user,
     service.block_user,
     service.unblock_user,
     service.verify_user,
@@ -65,9 +70,25 @@ async def count_users(session):
     return await session.scalar(select(func.count()).select_from(User))
 
 
+def auth_token(user: User) -> str:
+    return create_token(user.id, user.role)
+
+
 def assert_public_user(response, user_id):
     assert isinstance(response, UserResponse)
     assert response.id == user_id
+    assert {"password", "password_hash"}.isdisjoint(response.model_dump())
+
+
+def assert_read_user(response: ReadUser, user: User) -> None:
+    assert response.id == user.id
+    assert response.name == user.full_name
+    assert response.phone == user.phone
+    assert response.email == user.email
+    assert response.role == user.role
+    assert response.verification == user.verification_level
+    assert response.is_blocked == user.is_blocked
+    assert response.blocked_until == user.blocked_until
     assert {"password", "password_hash"}.isdisjoint(response.model_dump())
 
 
@@ -152,6 +173,41 @@ async def test_login(db_session, customer, details):
     assert await count_users(db_session) == 1
 
 
+async def test_login_rejects_active_temporary_block(
+    db_session, customer, details, clock
+):
+    customer.is_blocked = True
+    customer.blocked_until = clock.now() + timedelta(minutes=10)
+    await db_session.commit()
+
+    with pytest.raises(UnauthorizedError):
+        await service.login(
+            db_session,
+            customer.phone,
+            details["password"],
+            clock=clock,
+        )
+
+
+async def test_login_allows_expired_temporary_block(
+    db_session, customer, details, clock
+):
+    customer.is_blocked = True
+    customer.blocked_until = clock.now() - timedelta(minutes=1)
+    await db_session.commit()
+
+    result = await service.login(
+        db_session,
+        customer.phone,
+        details["password"],
+        clock=clock,
+    )
+    assert_auth_result(result, customer.id)
+    await db_session.refresh(customer)
+    assert customer.is_blocked is False
+    assert customer.blocked_until is None
+
+
 @pytest.mark.parametrize(
     "field, value",
     [("phone", "01000000009"), ("password", "WrongPassword123")],
@@ -175,13 +231,18 @@ async def test_login_missing_value(db_session, details, field, value):
 # Lookup and authorization
 
 async def test_get_own_user(db_session, customer):
-    result = await service.get_user(db_session, customer.id, actor=customer)
-    assert_public_user(result, customer.id)
+    result = await service.get_user(db_session, customer.id, token=auth_token(customer))
+    assert_read_user(result, customer)
+
+
+async def test_get_user_with_none_returns_current_user(db_session, customer):
+    result = await service.get_user(db_session, None, token=auth_token(customer))
+    assert_read_user(result, customer)
 
 
 async def test_admin_get_user(db_session, customer, admin):
-    result = await service.get_user(db_session, customer.id, actor=admin)
-    assert_public_user(result, customer.id)
+    result = await service.get_user(db_session, customer.id, token=auth_token(admin))
+    assert_read_user(result, customer)
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
@@ -189,19 +250,19 @@ async def test_unknown_user(db_session, admin, operation):
     from src.shared.errors import NotFoundError
 
     with pytest.raises(NotFoundError):
-        await operation(db_session, uuid4(), actor=admin)
+        await operation(db_session, uuid4(), token=auth_token(admin))
 
 
-@pytest.mark.parametrize("operation", OPERATIONS)
+@pytest.mark.parametrize("operation", ACTIONS)
 async def test_missing_user_id(db_session, admin, operation):
     with pytest.raises(ValueError):
-        await operation(db_session, None, actor=admin)
+        await operation(db_session, None, token=auth_token(admin))
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
 async def test_missing_actor(db_session, customer, operation):
     with pytest.raises(UnauthorizedError):
-        await operation(db_session, customer.id, actor=None)
+        await operation(db_session, customer.id, token="")
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
@@ -209,7 +270,7 @@ async def test_customer_cannot_manage_another_user(db_session, customer, admin, 
     from src.shared.errors import ForbiddenError
 
     with pytest.raises(ForbiddenError):
-        await operation(db_session, admin.id, actor=customer)
+        await operation(db_session, admin.id, token=auth_token(customer))
 
 
 # Lifecycle
@@ -217,10 +278,14 @@ async def test_customer_cannot_manage_another_user(db_session, customer, admin, 
 @pytest.mark.parametrize(
     "operation, field, initial, expected",
     [
-        (service.activate_user, "is_active", False, True),
         (service.block_user, "is_blocked", False, True),
         (service.unblock_user, "is_blocked", True, False),
-        (service.verify_user, "is_verified", False, True),
+        (
+            service.verify_user,
+            "verification_level",
+            VerificationLevel.BASIC,
+            VerificationLevel.VERIFIED,
+        ),
     ],
 )
 async def test_state_change_and_repeat(
@@ -231,22 +296,22 @@ async def test_state_change_and_repeat(
     setattr(customer, field, initial)
     await db_session.commit()
 
-    result = await operation(db_session, user_id, actor=admin)
+    result = await operation(db_session, user_id, token=auth_token(admin))
     assert_public_user(result, user_id)
     await db_session.refresh(customer)
     assert getattr(customer, field) is expected
 
     with pytest.raises(ConflictError):
-        await operation(db_session, user_id, actor=admin)
+        await operation(db_session, user_id, token=auth_token(admin))
     await db_session.refresh(customer)
     assert getattr(customer, field) is expected
 
 
 async def test_block_then_unblock_login(db_session, customer, admin, details):
     user_id, phone = customer.id, customer.phone
-    await service.block_user(db_session, user_id, actor=admin)
+    await service.block_user(db_session, user_id, token=auth_token(admin))
     with pytest.raises(UnauthorizedError):
         await service.login(db_session, phone, details["password"])
-    await service.unblock_user(db_session, user_id, actor=admin)
+    await service.unblock_user(db_session, user_id, token=auth_token(admin))
     result = await service.login(db_session, phone, details["password"])
     assert_auth_result(result, user_id)

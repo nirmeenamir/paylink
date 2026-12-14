@@ -9,7 +9,6 @@ from src.core.database import Base
 from src.core.model_registry import load_models
 from src.identity.schema import UserCreate
 
-
 # --------------------------------------------------------------------------
 # User fixtures
 # --------------------------------------------------------------------------

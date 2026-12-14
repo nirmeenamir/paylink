@@ -1,18 +1,75 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import EmailStr, TypeAdapter
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.shared.errors import ConflictError
+from src.core.clock import Clock, SystemClock
+from src.shared.errors import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+)
 
-from .models import User
-from .schema import Token, UserResponse
-from .security import create_token, hash_password
+from .models import User, UserRole, VerificationLevel
+from .schema import ReadUser, Token, UserResponse
+from .security import create_token, decode_token, hash_password, verify_password
 
 _email = TypeAdapter(EmailStr)
+_clock: Clock = SystemClock()
+
+
+def _decode(token: str) -> dict[str, Any]:
+    if not token:
+        raise UnauthorizedError(
+            "Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return decode_token(token)
+
+
+def _current_user_id(payload: dict[str, Any]) -> UUID:
+    try:
+        return UUID(payload["sub"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise UnauthorizedError("Invalid token payload") from exc
+
+
+def _require_admin(payload: dict[str, Any]) -> None:
+    if payload.get("role") != UserRole.ADMIN.value:
+        raise ForbiddenError("Admin privileges required")
+
+
+async def _load_user(session: AsyncSession, user_id: UUID) -> User:
+    user = await session.get(User, user_id)
+    if user is None:
+        raise NotFoundError("User not found")
+    return user
+
+
+async def _admin_target(
+    session: AsyncSession, user_id: UUID | None, token: str
+) -> User:
+    payload = _decode(token)
+    _require_admin(payload)
+    if user_id is None:
+        raise ValueError("user_id is required")
+    return await _load_user(session, user_id)
+
+
+def _active_block(user: User, now: datetime) -> bool:
+    if not user.is_blocked:
+        return False
+    until = user.blocked_until
+    if until is not None and until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+    return until is None or until > now
 
 
 def _registration_conflict(exc: IntegrityError) -> ConflictError | None:
@@ -89,35 +146,80 @@ async def login(
     session: AsyncSession,
     phone: str,
     password: str,
+    *,
+    clock: Clock = _clock,
 ) -> tuple[Token, UserResponse]:
-    raise NotImplementedError
+    for field, value in (("phone", phone), ("password", password)):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field} is required")
+
+    user = await session.scalar(
+        select(User).where(User.phone == phone.strip())
+    )
+    if user is None or not verify_password(password, user.password_hash):
+        raise UnauthorizedError("Invalid phone or password")
+
+    now = clock.now()
+    if user.is_blocked:
+        if _active_block(user, now):
+            raise UnauthorizedError("Account is blocked")
+        user.is_blocked = False
+        user.blocked_until = None
+        await session.commit()
+
+    token = Token(
+        access_token=create_token(user.id, user.role),
+        token_type="bearer",
+    )
+    return token, UserResponse.model_validate(user, from_attributes=True)
 
 
 async def get_user(
-    session: AsyncSession, user_id: UUID, *, actor: User
-) -> UserResponse:
-    raise NotImplementedError
+    session: AsyncSession, user_id: UUID | None, *, token: str
+) -> ReadUser:
+    payload = _decode(token)
+    if user_id is None:
+        user_id = _current_user_id(payload)
+    elif (
+        payload.get("role") != UserRole.ADMIN.value
+        and str(user_id) != payload.get("sub")
+    ):
+        raise ForbiddenError("You can only view your own account")
 
-
-async def activate_user(
-    session: AsyncSession, user_id: UUID, *, actor: User
-) -> UserResponse:
-    raise NotImplementedError
+    user = await _load_user(session, user_id)
+    return ReadUser.model_validate(user, from_attributes=True)
 
 
 async def block_user(
-    session: AsyncSession, user_id: UUID, *, actor: User
+    session: AsyncSession, user_id: UUID | None, *, token: str
 ) -> UserResponse:
-    raise NotImplementedError
+    user = await _admin_target(session, user_id, token)
+    if user.is_blocked:
+        raise ConflictError("Account is already blocked")
+    user.is_blocked = True
+    user.blocked_until = None
+    await session.commit()
+    return UserResponse.model_validate(user, from_attributes=True)
 
 
 async def unblock_user(
-    session: AsyncSession, user_id: UUID, *, actor: User
+    session: AsyncSession, user_id: UUID | None, *, token: str
 ) -> UserResponse:
-    raise NotImplementedError
+    user = await _admin_target(session, user_id, token)
+    if not user.is_blocked:
+        raise ConflictError("Account is not blocked")
+    user.is_blocked = False
+    user.blocked_until = None
+    await session.commit()
+    return UserResponse.model_validate(user, from_attributes=True)
 
 
 async def verify_user(
-    session: AsyncSession, user_id: UUID, *, actor: User
+    session: AsyncSession, user_id: UUID | None, *, token: str
 ) -> UserResponse:
-    raise NotImplementedError
+    user = await _admin_target(session, user_id, token)
+    if user.verification_level == VerificationLevel.VERIFIED:
+        raise ConflictError("Account is already verified")
+    user.verification_level = VerificationLevel.VERIFIED
+    await session.commit()
+    return UserResponse.model_validate(user, from_attributes=True)
