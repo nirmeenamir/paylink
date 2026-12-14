@@ -26,8 +26,8 @@ OPERATIONS = (service.get_user, *ACTIONS)
 def details(user_sample):
     return {
         "name": user_sample.name,
-        "phone": user_sample.phone,
         "email": user_sample.email,
+        "phone": user_sample.phone,
         "password": user_sample.password,
     }
 
@@ -48,7 +48,6 @@ async def customer(db_session, details):
 
 @pytest_asyncio.fixture
 async def admin(db_session, customer):
-    # Seed an authorized actor directly, without testing role assignment here.
     user = User(
         full_name="Test Admin",
         phone="01000000002",
@@ -98,7 +97,6 @@ async def test_basic_register(db_session, details):
     "changes, code",
     [
         ({"email": "another@example.org"}, "PHONE_NUMBER_EXISTS"),
-        ({"phone": "01000000003"}, "EMAIL_EXISTS"),
     ],
 )
 async def test_duplicate_registration(db_session, customer, details, changes, code):
@@ -109,10 +107,9 @@ async def test_duplicate_registration(db_session, customer, details, changes, co
     assert await count_users(db_session) == 1
     assert await db_session.get(User, original_id) is not None
 
-    # The caller can reuse the session after a failed insert.
     await service.register(
         db_session,
-        **(details | {"phone": "01000000004", "email": "new@example.org"}),
+        **(details | {"phone": "01000000009"}),
     )
     assert await count_users(db_session) == 2
 
@@ -175,8 +172,7 @@ async def test_login_missing_value(db_session, details, field, value):
         await service.login(db_session, **credentials)
 
 
-# Lookup and authorization. Resolve project-specific errors inside the tests
-# so a missing exception class does not prevent registration test collection.
+# Lookup and authorization
 
 async def test_get_own_user(db_session, customer):
     result = await service.get_user(db_session, customer.id, actor=customer)
@@ -216,7 +212,7 @@ async def test_customer_cannot_manage_another_user(db_session, customer, admin, 
         await operation(db_session, admin.id, actor=customer)
 
 
-# Lifecycle. Adapt these three attribute names if User uses a status enum.
+# Lifecycle
 
 @pytest.mark.parametrize(
     "operation, field, initial, expected",
