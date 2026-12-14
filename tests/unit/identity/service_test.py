@@ -16,6 +16,7 @@ from src.identity.security import (
     verify_password,
 )
 from src.shared.errors import ConflictError, UnauthorizedError
+from src.shared.models import AuditLog
 
 pytestmark = pytest.mark.asyncio
 
@@ -72,6 +73,17 @@ async def count_users(session):
 
 def auth_token(user: User) -> str:
     return create_token(user.id, user.role)
+
+
+ACTION_REASONS = {
+    service.block_user: "blocked for testing",
+    service.unblock_user: "unblocked for testing",
+}
+
+
+def action_kwargs(operation) -> dict[str, str]:
+    reason = ACTION_REASONS.get(operation)
+    return {"reason": reason} if reason else {}
 
 
 def assert_public_user(response, user_id):
@@ -250,19 +262,34 @@ async def test_unknown_user(db_session, admin, operation):
     from src.shared.errors import NotFoundError
 
     with pytest.raises(NotFoundError):
-        await operation(db_session, uuid4(), token=auth_token(admin))
+        await operation(
+            db_session,
+            uuid4(),
+            token=auth_token(admin),
+            **action_kwargs(operation),
+        )
 
 
 @pytest.mark.parametrize("operation", ACTIONS)
 async def test_missing_user_id(db_session, admin, operation):
     with pytest.raises(ValueError):
-        await operation(db_session, None, token=auth_token(admin))
+        await operation(
+            db_session,
+            None,
+            token=auth_token(admin),
+            **action_kwargs(operation),
+        )
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
 async def test_missing_actor(db_session, customer, operation):
     with pytest.raises(UnauthorizedError):
-        await operation(db_session, customer.id, token="")
+        await operation(
+            db_session,
+            customer.id,
+            token="",
+            **action_kwargs(operation),
+        )
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
@@ -270,7 +297,12 @@ async def test_customer_cannot_manage_another_user(db_session, customer, admin, 
     from src.shared.errors import ForbiddenError
 
     with pytest.raises(ForbiddenError):
-        await operation(db_session, admin.id, token=auth_token(customer))
+        await operation(
+            db_session,
+            admin.id,
+            token=auth_token(customer),
+            **action_kwargs(operation),
+        )
 
 
 # Lifecycle
@@ -296,22 +328,109 @@ async def test_state_change_and_repeat(
     setattr(customer, field, initial)
     await db_session.commit()
 
-    result = await operation(db_session, user_id, token=auth_token(admin))
+    result = await operation(
+        db_session,
+        user_id,
+        token=auth_token(admin),
+        **action_kwargs(operation),
+    )
     assert_public_user(result, user_id)
     await db_session.refresh(customer)
     assert getattr(customer, field) is expected
 
     with pytest.raises(ConflictError):
-        await operation(db_session, user_id, token=auth_token(admin))
+        await operation(
+            db_session,
+            user_id,
+            token=auth_token(admin),
+            **action_kwargs(operation),
+        )
     await db_session.refresh(customer)
     assert getattr(customer, field) is expected
 
 
 async def test_block_then_unblock_login(db_session, customer, admin, details):
     user_id, phone = customer.id, customer.phone
-    await service.block_user(db_session, user_id, token=auth_token(admin))
+    await service.block_user(
+        db_session,
+        user_id,
+        token=auth_token(admin),
+        reason="Suspicious activity",
+    )
     with pytest.raises(UnauthorizedError):
         await service.login(db_session, phone, details["password"])
-    await service.unblock_user(db_session, user_id, token=auth_token(admin))
+    await service.unblock_user(
+        db_session,
+        user_id,
+        token=auth_token(admin),
+        reason="Appeal approved",
+    )
     result = await service.login(db_session, phone, details["password"])
     assert_auth_result(result, user_id)
+
+
+async def test_block_user_records_audit_entry(db_session, customer, admin):
+    reason = "Suspicious activity"
+    await service.block_user(
+        db_session,
+        customer.id,
+        token=auth_token(admin),
+        reason=reason,
+    )
+
+    entry = (await db_session.scalars(select(AuditLog))).one()
+    assert entry.action == "USER_BLOCKED"
+    assert entry.entity_type == "User"
+    assert entry.entity_id == customer.id
+    assert entry.actor_id == admin.id
+    assert entry.reason == reason
+
+
+async def test_unblock_user_records_audit_entry(db_session, customer, admin):
+    customer.is_blocked = True
+    await db_session.commit()
+    reason = "Appeal approved"
+
+    await service.unblock_user(
+        db_session,
+        customer.id,
+        token=auth_token(admin),
+        reason=reason,
+    )
+
+    entry = (await db_session.scalars(select(AuditLog))).one()
+    assert entry.action == "USER_UNBLOCKED"
+    assert entry.entity_type == "User"
+    assert entry.entity_id == customer.id
+    assert entry.actor_id == admin.id
+    assert entry.reason == reason
+
+
+async def test_verify_user_does_not_record_audit_entry(db_session, customer, admin):
+    await service.verify_user(db_session, customer.id, token=auth_token(admin))
+
+    assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+@pytest.mark.parametrize(
+    "operation, initial, reason",
+    [
+        (service.block_user, True, "Suspicious activity"),
+        (service.unblock_user, False, "Appeal approved"),
+    ],
+)
+async def test_conflict_does_not_record_audit_entry(
+    db_session, customer, admin, operation, initial, reason
+):
+    customer.is_blocked = initial
+    await db_session.commit()
+
+    with pytest.raises(ConflictError):
+        await operation(
+            db_session,
+            customer.id,
+            token=auth_token(admin),
+            reason=reason,
+        )
+
+    assert (await db_session.scalars(select(AuditLog))).all() == []

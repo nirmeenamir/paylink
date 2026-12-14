@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.clock import Clock, SystemClock
+from src.shared.audit import AuditLogService
 from src.shared.errors import (
     ConflictError,
     ForbiddenError,
@@ -55,12 +56,12 @@ async def _load_user(session: AsyncSession, user_id: UUID) -> User:
 
 async def _admin_target(
     session: AsyncSession, user_id: UUID | None, token: str
-) -> User:
+) -> tuple[User, dict[str, Any]]:
     payload = _decode(token)
     _require_admin(payload)
     if user_id is None:
         raise ValueError("user_id is required")
-    return await _load_user(session, user_id)
+    return await _load_user(session, user_id), payload
 
 
 def _active_block(user: User, now: datetime) -> bool:
@@ -191,25 +192,47 @@ async def get_user(
 
 
 async def block_user(
-    session: AsyncSession, user_id: UUID | None, *, token: str
+    session: AsyncSession,
+    user_id: UUID | None,
+    *,
+    token: str,
+    reason: str,
 ) -> UserResponse:
-    user = await _admin_target(session, user_id, token)
+    user, payload = await _admin_target(session, user_id, token)
     if user.is_blocked:
         raise ConflictError("Account is already blocked")
     user.is_blocked = True
     user.blocked_until = None
+    await AuditLogService(session).record(
+        action="USER_BLOCKED",
+        entity_type="User",
+        entity_id=user.id,
+        actor_id=_current_user_id(payload),
+        reason=reason,
+    )
     await session.commit()
     return UserResponse.model_validate(user, from_attributes=True)
 
 
 async def unblock_user(
-    session: AsyncSession, user_id: UUID | None, *, token: str
+    session: AsyncSession,
+    user_id: UUID | None,
+    *,
+    token: str,
+    reason: str,
 ) -> UserResponse:
-    user = await _admin_target(session, user_id, token)
+    user, payload = await _admin_target(session, user_id, token)
     if not user.is_blocked:
         raise ConflictError("Account is not blocked")
     user.is_blocked = False
     user.blocked_until = None
+    await AuditLogService(session).record(
+        action="USER_UNBLOCKED",
+        entity_type="User",
+        entity_id=user.id,
+        actor_id=_current_user_id(payload),
+        reason=reason,
+    )
     await session.commit()
     return UserResponse.model_validate(user, from_attributes=True)
 
@@ -217,7 +240,7 @@ async def unblock_user(
 async def verify_user(
     session: AsyncSession, user_id: UUID | None, *, token: str
 ) -> UserResponse:
-    user = await _admin_target(session, user_id, token)
+    user, _ = await _admin_target(session, user_id, token)
     if user.verification_level == VerificationLevel.VERIFIED:
         raise ConflictError("Account is already verified")
     user.verification_level = VerificationLevel.VERIFIED
