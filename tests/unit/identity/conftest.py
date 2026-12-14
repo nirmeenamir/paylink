@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.core.database import Base
 from src.core.model_registry import load_models
-from src.identity.schema import UserCreate 
+from src.identity.schema import UserCreate
 
 
 # --------------------------------------------------------------------------

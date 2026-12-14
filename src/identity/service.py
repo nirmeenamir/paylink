@@ -16,19 +16,16 @@ _email = TypeAdapter(EmailStr)
 
 
 def _registration_conflict(exc: IntegrityError) -> ConflictError | None:
-    # Match the actual unique constraint names in your Alembic baseline.
     original = exc.orig
     cause = getattr(original, "__cause__", None)
     constraint = (
         getattr(getattr(original, "diag", None), "constraint_name", None)
         or getattr(cause, "constraint_name", None)
     )
-    # SQLite reports the column instead of the constraint name.
     message = str(original)
     table = User.__table__.name
     for field, label, code in (
         ("phone", "Phone number", "PHONE_NUMBER_EXISTS"),
-        ("email", "Email", "EMAIL_EXISTS"),
     ):
         if constraint in {
             f"{table}_{field}_key",
@@ -46,13 +43,13 @@ def _registration_conflict(exc: IntegrityError) -> ConflictError | None:
 async def register(
     session: AsyncSession,
     name: str,
-    phone_number: str,
+    phone: str,
     email: EmailStr,
     password: str,
 ) -> tuple[Token, UserResponse]:
     for field, value in (
         ("name", name),
-        ("phone_number", phone_number),
+        ("phone", phone),
         ("email", email),
         ("password", password),
     ):
@@ -61,7 +58,7 @@ async def register(
 
     user = User(
         full_name=name.strip(),
-        phone=phone_number.strip(),
+        phone=phone.strip(),
         email=_email.validate_python(email),
         password_hash=hash_password(password),
     )
@@ -90,7 +87,7 @@ async def register(
 
 async def login(
     session: AsyncSession,
-    phone_number: str,
+    phone: str,
     password: str,
 ) -> tuple[Token, UserResponse]:
     raise NotImplementedError

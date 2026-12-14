@@ -1,12 +1,20 @@
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    EmailStr,
+    ConfigDict,
+    Field,
+)
 
 from .models import UserRole, VerificationLevel
 
+from uuid import UUID
+
 
 class UserCreate(BaseModel):
-    name: str
+    name: str = Field(validation_alias=AliasChoices("name", "full_name"))
     phone: str
     email: EmailStr
     password: str
@@ -15,6 +23,7 @@ class UserCreate(BaseModel):
 class LoginRequest(BaseModel):
     phone: str
     password: str
+
 
 
 class BlockRequest(BaseModel):
@@ -45,7 +54,10 @@ class TokenPayload(BaseModel):
 
 
 class UserResponse(BaseModel):
-    id: int
-    name: str
+    id: UUID
+    name: str = Field(validation_alias=AliasChoices("name", "full_name"))
     email: EmailStr
     phone: str
+    model_config = ConfigDict(from_attributes=True)
+
+
