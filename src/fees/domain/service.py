@@ -14,9 +14,9 @@ from uuid import UUID
 
 from src.fees.domain.commission import calculate_commission
 from src.fees.domain.config import LimitConfig
+from src.fees.domain.lookup import require_fee_rule, require_limits
 from src.fees.domain.ports import FeeRuleRepository, LimitConfigRepository
 from src.fees.domain.validation import require_rate
-from src.shared.errors import NotFoundError
 from src.shared.money import Money
 
 
@@ -42,9 +42,7 @@ class FeeService:
         self._commission_rate = commission_rate
 
     async def calculate_fee(self, service_id: UUID, amount: Money, on_date: date) -> Money:
-        config = await self._rules.get_by_service(service_id)
-        if config is None:
-            raise NotFoundError(f"no fee rule for service {service_id}")
+        config = await require_fee_rule(self._rules, service_id)
         return config.to_rule().calculate(amount, on=on_date)
 
     async def quote(self, service_id: UUID, amount: Money, on_date: date) -> FeeQuote:
@@ -55,10 +53,7 @@ class FeeService:
         return calculate_commission(fee, self._commission_rate)
 
     async def limits_for(self, verification_level: str) -> LimitConfig:
-        config = await self._limits.get(verification_level)
-        if config is None:
-            raise NotFoundError(f"no limits for level {verification_level}")
-        return config
+        return await require_limits(self._limits, verification_level)
 
     async def daily_limit_for(self, verification_level: str) -> Money:
         return (await self.limits_for(verification_level)).daily_limit
