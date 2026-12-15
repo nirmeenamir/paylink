@@ -64,6 +64,7 @@ entity "biller_services" as biller_services {
   * min_amount : decimal(18,2)
   * max_amount : decimal(18,2)
   * is_active : boolean = true
+  * has_inquiry : boolean = true      
 }
 
 entity "service_fields" as service_fields {
@@ -73,6 +74,7 @@ entity "service_fields" as service_fields {
   * field_name : varchar(64)
   * field_label : varchar(120)
   * is_required : boolean = true
+  validation_pattern : varchar(200)
 }
 
 ' ===================== payment_processing =====================
