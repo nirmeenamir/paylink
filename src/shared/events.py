@@ -10,17 +10,21 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID, uuid4
 
+from src.core.clock import SystemClock
+
 logger = logging.getLogger(__name__)
+
+_clock = SystemClock()
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DomainEvent:
     event_id: UUID = field(default_factory=uuid4)
-    occurred_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    occurred_at: datetime = field(default_factory=_clock.now)
 
 
 EventHandler = Callable[[DomainEvent], Awaitable[None]]

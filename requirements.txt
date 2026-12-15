@@ -1,9 +1,11 @@
 fastapi
 uvicorn[standard]
-pydantic
+pydantic[email]
 pydantic-settings
 pytest
 httpx2
+pyjwt
+pwdlib[argon2]
 ruff
 alembic
 sqlalchemy[asyncio]
