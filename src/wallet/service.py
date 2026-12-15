@@ -3,6 +3,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.identity.security import decode_token
 from src.shared.errors import BadRequestError, NotFoundError
 from src.shared.money import Money
 
@@ -107,6 +108,12 @@ async def get_wallet(db: AsyncSession, user_id: UUID) -> WalletResponse:
     )
 
 
+async def read_wallet(token: str, db: AsyncSession) -> WalletResponse:
+    payload = decode_token(token)
+    id = UUID(payload["sub"])
+    return await get_wallet(db, id)
+
+
 async def available_balance(db: AsyncSession, wallet_id: UUID) -> Money:
     return await _balance(db, wallet_id, LedgerBucket.AVAILABLE)
 
@@ -133,6 +140,18 @@ async def top_up(
     )
     await _save_entries(db, [entry])
     return entry
+
+
+async def top_up_wallet(
+    db: AsyncSession,
+    token: str,
+    amount: Money,
+    *,
+    description: str | None = None,
+) -> LedgerEntry:
+    payload = decode_token(token)
+    id = UUID(payload["sub"])
+    return await top_up(db, id, amount, description)
 
 
 async def hold(

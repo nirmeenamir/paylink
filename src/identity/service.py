@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import src.wallet as wallet
 from src.core.clock import Clock, SystemClock
 from src.shared.audit import AuditLogService
 from src.shared.errors import (
@@ -129,6 +130,7 @@ async def register(
             access_token=create_token(user.id, user.role),
             token_type="bearer",
         )
+        wallet.create_for_user(session, user.id)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
