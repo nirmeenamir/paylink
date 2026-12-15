@@ -12,7 +12,8 @@ Rules for the team:
 |---|---------|-------|------------|--------------|-----------------|
 | 1 | Fee strategies, promotion and commission | Habiba | `f908a03` | `36c79f6` | `f27745e` |
 | 2 | Fraud chain (daily limit, velocity, blocked account) | Habiba | `8ab9394` | `1904907` | `0230480` |
-| 3 | TODO (Abdallah: idempotency or payment state machine) | Abdallah | TODO | TODO | TODO |
+| 3 | Admin edits fees, limits and promotions with audit | Habiba | `6acd830` | `91fa1c5` | `a3c2976` |
+| 4 | TODO (Abdallah) | Abdallah | TODO | TODO | TODO |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -72,4 +73,34 @@ ERROR tests/unit/fraud/test_velocity_rule.py
 
 Coverage of `src/fraud/domain`: about 95%.
 
-## 3. TODO
+## 3. Admin edits fees, limits and promotions with audit
+
+- Requirements: FR-24 (an admin can edit fee and limit values without redeploying), FR-25 (every admin action is written to the audit log).
+- Tests: `tests/unit/fees/test_fee_rule_config.py`, `test_fee_admin_limits.py`, `test_fee_admin_rules.py` (38 tests) and the in-memory repositories in `tests/fakes/fees_repos.py`.
+- Code: `src/fees/domain/` (`config.py`, `ports.py`, `admin.py`).
+
+**Red** (`6acd830`): the tests were added with no implementation.
+Running `pytest tests/unit/fees -q` fails at collection:
+
+```
+ModuleNotFoundError: No module named 'src.fees.domain.admin'
+ModuleNotFoundError: No module named 'src.fees.domain.config'
+ERROR tests/unit/fees/test_fee_admin_limits.py
+ERROR tests/unit/fees/test_fee_admin_rules.py
+ERROR tests/unit/fees/test_fee_rule_config.py
+3 errors
+```
+
+**Green** (`91fa1c5`): `FeeRuleConfig` and `LimitConfig` (the stored settings), the ports for storage and
+audit, and `FeeAdminService` (`update_limits`, `update_fee_rule`, `set_promotion`, `clear_promotion`).
+Invalid values change nothing and are not audited; the audit is written before the change is saved.
+Result: `90 passed` (52 existing and 38 new).
+
+**Refactor** (`a3c2976`): behaviour unchanged, tests still `90 passed`.
+- The "find the rule or raise NotFound" code was repeated three times; it is now `_rule_for`.
+- Writing the audit entry and then saving was repeated; it is now `_save_rule`.
+- The limit validation moved into `_validate_limits`.
+
+Coverage: `config.py` 100%, `admin.py` 90%.
+
+## 4. TODO (Abdallah)
