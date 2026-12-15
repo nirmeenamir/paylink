@@ -74,7 +74,7 @@ class TopUpNetAdapter:
                 outcome=BillerOutcome.PENDING,
                 biller_transaction_id=data.get("topupnet_id"),
             )
-        
+
         return BillerResult(outcome=BillerOutcome.TIMEOUT)
 
     async def query_payment(self, reference: str) -> BillerResult:
