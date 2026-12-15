@@ -1,10 +1,13 @@
+"""PayLink business rules and database connection settings."""
+
+from contextvars import ContextVar
 from decimal import Decimal
 from functools import lru_cache
 from itertools import pairwise
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, ClassVar
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ModelWrapValidatorHandler, model_validator
 from pydantic_settings import (
     BaseSettings,
     NoDecode,
@@ -17,19 +20,38 @@ from sqlalchemy.engine import URL
 from src.shared.money import Money
 
 BUSINESS_YAML_PATH = Path.cwd() / "config" / "business.yaml"
-
 EnvMoney = Annotated[Money, NoDecode]
+
+_loading_business_config: ContextVar[bool] = ContextVar(
+    "_loading_business_config", default=False
+)
 
 
 class _ConfigModel(BaseModel):
-    model_config = ConfigDict(
-        frozen=True,
-        extra="forbid",
-        validate_default=True,
-    )
+    model_config = ConfigDict(frozen=True, extra="forbid", validate_default=True)
+
+    _config_path: ClassVar[tuple[str, ...]] = ()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _load_config_defaults(cls, data: Any) -> Any:
+        """Fill omitted fields for legacy calls such as LimitSettings()."""
+        if _loading_business_config.get() or not cls._config_path:
+            return data
+        if not isinstance(data, dict) or cls.model_fields.keys() <= data.keys():
+            return data
+
+        section: Any = get_business_config()
+        for key in cls._config_path:
+            section = getattr(section, key)
+
+        # Preserve validated Money objects and let explicit arguments win.
+        return {**dict(section), **data}
 
 
 class MoneySettings(_ConfigModel):
+    _config_path = ("money",)
+
     currency: str = Field(min_length=1)
     decimal_places: int = Field(ge=0)
 
@@ -41,6 +63,8 @@ class MoneySettings(_ConfigModel):
 
 
 class LimitSettings(_ConfigModel):
+    _config_path = ("limits",)
+
     basic_daily_limit: EnvMoney = Field(ge=0)
     verified_daily_limit: EnvMoney = Field(ge=0)
     min_payment: EnvMoney = Field(ge=0)
@@ -58,15 +82,21 @@ class LimitSettings(_ConfigModel):
 
 
 class FixedFeeSettings(_ConfigModel):
+    _config_path = ("fees", "electricity_water")
+
     amount: EnvMoney = Field(ge=0)
 
 
 class PercentageFeeSettings(_ConfigModel):
+    _config_path = ("fees", "mobile_topup")
+
     percentage: Decimal = Field(ge=0, le=1)
     min_fee: EnvMoney = Field(ge=0)
 
 
 class TieredFeeSettings(_ConfigModel):
+    _config_path = ("fees", "internet")
+
     threshold: EnvMoney = Field(gt=0)
     low_fee: EnvMoney = Field(ge=0)
     high_fee: EnvMoney = Field(ge=0)
@@ -79,6 +109,8 @@ class TieredFeeSettings(_ConfigModel):
 
 
 class FeeSettings(_ConfigModel):
+    _config_path = ("fees",)
+
     electricity_water: FixedFeeSettings
     mobile_topup: PercentageFeeSettings
     internet: TieredFeeSettings
@@ -86,16 +118,22 @@ class FeeSettings(_ConfigModel):
 
 
 class CommissionSettings(_ConfigModel):
+    _config_path = ("commission",)
+
     rate: Decimal = Field(ge=0, le=1)
 
 
 class FraudSettings(_ConfigModel):
+    _config_path = ("fraud",)
+
     velocity_max_payments: int = Field(ge=0)
     velocity_window_seconds: int = Field(gt=0)
     velocity_block_minutes: int = Field(gt=0)
 
 
 class PaymentSettings(_ConfigModel):
+    _config_path = ("payments",)
+
     biller_timeout_seconds: int = Field(gt=0)
     unknown_requery_attempts: int = Field(gt=0)
     unknown_requery_delays_minutes: tuple[int, ...]
@@ -118,6 +156,8 @@ class PaymentSettings(_ConfigModel):
 
 
 class NotificationSettings(_ConfigModel):
+    _config_path = ("notifications",)
+
     max_retries: int = Field(ge=0)
 
 
@@ -149,12 +189,7 @@ class DatabaseSettings(BaseSettings):
 
 
 class BusinessConfig(BaseSettings):
-    """Business rules. Values come from business.yaml (the source of truth).
-
-    Environment variables with the PAYLINK_ prefix override the YAML, e.g.
-    PAYLINK_LIMITS__MAX_PAYMENT=8000. Every section is required, so a missing
-    key or a typo fails at startup instead of silently using a hidden default.
-    """
+    """Load required business rules from YAML with PAYLINK_ environment overrides."""
 
     model_config = SettingsConfigDict(
         env_prefix="PAYLINK_",
@@ -174,6 +209,19 @@ class BusinessConfig(BaseSettings):
     payments: PaymentSettings
     notifications: NotificationSettings
 
+    @model_validator(mode="wrap")
+    @classmethod
+    def _validate_business_config(
+        cls, data: Any, handler: ModelWrapValidatorHandler["BusinessConfig"]
+    ) -> "BusinessConfig":
+        # Nested sections must validate the merged sources directly. Calling
+        # get_business_config() here would recurse or hide missing fields.
+        token = _loading_business_config.set(True)
+        try:
+            return handler(data)
+        finally:
+            _loading_business_config.reset(token)
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -183,13 +231,8 @@ class BusinessConfig(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        # Earlier = higher priority: init args > env vars > YAML.
-        # dotenv and secrets files are intentionally left out.
-        return (
-            init_settings,
-            env_settings,
-            YamlConfigSettingsSource(settings_cls),
-        )
+        # Highest priority first. Only database settings read .env.
+        return init_settings, env_settings, YamlConfigSettingsSource(settings_cls)
 
 
 @lru_cache(maxsize=1)
