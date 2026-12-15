@@ -1,3 +1,5 @@
+
+
 from __future__ import annotations
 
 from functools import lru_cache
@@ -12,9 +14,13 @@ class BillerSettings(BaseSettings):
         extra="ignore",
         frozen=True,
     )
+
     electroco_base_url: str = "http://electroco-mock:9001"
     electroco_api_version: str = "v1"
     aquaco_base_url: str = "http://aquaco-mock:9002"
+    topupnet_base_url: str = "http://topupnet-mock:9003"
+    topupnet_callback_url: str = "http://app:8000/callbacks/topupnet"
+
 
 @lru_cache(maxsize=1)
 def get_biller_settings() -> BillerSettings:
