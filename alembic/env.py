@@ -8,6 +8,7 @@ from alembic import context
 from src.core.config import get_database_settings
 from src.core.database import Base
 from src.core.model_registry import load_models
+from src.shared.money import MoneyType
 
 config = context.config
 
@@ -17,6 +18,14 @@ if config.config_file_name is not None:
 load_models()
 
 target_metadata = Base.metadata
+
+
+def render_item(type_, obj, autogen_context):
+    """Write Money columns as plain NUMERIC(18, 2) in migrations, so a
+    migration never imports application code."""
+    if type_ == "type" and isinstance(obj, MoneyType):
+        return "sa.Numeric(precision=18, scale=2)"
+    return False
 
 
 def run_migrations_offline() -> None:
@@ -30,6 +39,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
         compare_server_default=True,
+        render_item=render_item,
     )
 
     with context.begin_transaction():
@@ -42,6 +52,7 @@ def do_run_migrations(connection) -> None:
         target_metadata=target_metadata,
         compare_type=True,
         compare_server_default=True,
+        render_item=render_item,
     )
 
     with context.begin_transaction():
