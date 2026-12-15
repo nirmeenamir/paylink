@@ -12,8 +12,8 @@ from decimal import Decimal
 from uuid import UUID
 
 from src.fees.domain.config import FeeRuleConfig
+from src.fees.domain.lookup import require_fee_rule, require_limits
 from src.fees.domain.ports import AuditPort, FeeRuleRepository, LimitConfigRepository
-from src.shared.errors import NotFoundError
 from src.shared.money import Money
 
 _LEVELS = ("basic", "verified")  # from the lowest to the highest
@@ -37,9 +37,7 @@ class FeeAdminService:
         min_payment: Money,
         max_payment: Money,
     ) -> None:
-        current = await self._limits.get(verification_level)
-        if current is None:
-            raise NotFoundError(f"no limits for level {verification_level}")
+        current = await require_limits(self._limits, verification_level)
         await self._validate_limits(verification_level, daily_limit, min_payment, max_payment)
 
         updated = replace(
@@ -145,10 +143,7 @@ class FeeAdminService:
 
     # ----------------------------------------------------------------- helpers
     async def _rule_for(self, service_id: UUID) -> FeeRuleConfig:
-        rule = await self._rules.get_by_service(service_id)
-        if rule is None:
-            raise NotFoundError(f"no fee rule for service {service_id}")
-        return rule
+        return await require_fee_rule(self._rules, service_id)
 
     async def _save_rule(
         self, actor_id: UUID, action: str, rule: FeeRuleConfig, reason: str
