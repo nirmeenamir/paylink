@@ -15,7 +15,7 @@ from src.identity.security import (
     oauth2_scheme,
     verify_password,
 )
-from src.shared.errors import UnauthorizedError
+from src.shared.errors import ForbiddenError, UnauthorizedError
 
 _clock = SystemClock()
 # --------------------------------------------------------------------------
@@ -316,6 +316,45 @@ def test_decode_token_unauthorized_headers():
         decode_token("invalid-token")
 
     assert exc_info.value.headers == {"WWW-Authenticate": "Bearer"}
+
+
+# --------------------------------------------------------------------------
+# Test Admin Dependency
+# --------------------------------------------------------------------------
+
+
+def test_get_current_admin_returns_user_id(user_id):
+    token = create_token(user_id, UserRole.ADMIN)
+
+    assert security.get_current_admin(token) == user_id
+
+
+def test_get_current_admin_rejects_non_admin(user_id):
+    token = create_token(user_id, UserRole.CUSTOMER)
+
+    with pytest.raises(ForbiddenError):
+        security.get_current_admin(token)
+
+
+@pytest.mark.parametrize("token", ["", "invalid-token"])
+def test_get_current_admin_rejects_invalid_token(token):
+    with pytest.raises(UnauthorizedError):
+        security.get_current_admin(token)
+
+
+def test_get_current_admin_rejects_malformed_subject(
+    token_payload, auth_settings
+):
+    token_payload["role"] = UserRole.ADMIN.value
+    token_payload["sub"] = "not-a-uuid"
+    token = jwt.encode(
+        token_payload,
+        auth_settings.secret_key,
+        algorithm=auth_settings.algorithm,
+    )
+
+    with pytest.raises(UnauthorizedError):
+        security.get_current_admin(token)
 
 
 # --------------------------------------------------------------------------

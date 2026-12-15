@@ -7,6 +7,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    field_validator,
 )
 
 from .models import UserRole, VerificationLevel
@@ -25,7 +26,15 @@ class LoginRequest(BaseModel):
 
 
 class BlockRequest(BaseModel):
-    reason: str
+    reason: str = Field(min_length=1, max_length=255)
+    duration_minutes: int | None = Field(default=None, gt=0)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("reason must not be empty")
+        return value
 
 
 class ReadUser(BaseModel):

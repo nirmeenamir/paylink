@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -191,27 +191,75 @@ async def get_user(
     return ReadUser.model_validate(user, from_attributes=True)
 
 
+_UNSET = object()
+
+
 async def block_user(
     session: AsyncSession,
     user_id: UUID | None,
     *,
-    token: str,
+    actor_id: UUID | None | object = _UNSET,
     reason: str,
+    duration: timedelta | None = None,
+    clock: Clock = _clock,
+    token: str | None = None,
 ) -> UserResponse:
-    user, payload = await _admin_target(session, user_id, token)
-    if user.is_blocked:
+    resolved_actor_id: UUID | None
+    if token is not None:
+        if actor_id is not _UNSET:
+            raise ValueError("Provide either actor_id or token, not both")
+        payload = _decode(token)
+        _require_admin(payload)
+        resolved_actor_id = _current_user_id(payload)
+    else:
+        if actor_id is _UNSET:
+            raise TypeError(
+                "block_user() missing required keyword-only argument: 'actor_id'"
+            )
+        if actor_id is not None and not isinstance(actor_id, UUID):
+            raise ValueError("actor_id must be a UUID or None")
+        resolved_actor_id = actor_id
+
+    if user_id is None:
+        raise ValueError("user_id is required")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("reason is required")
+    if len(reason) > 255:
+        raise ValueError("reason must be at most 255 characters")
+    if duration is not None and (
+        not isinstance(duration, timedelta) or duration <= timedelta(0)
+    ):
+        raise ValueError("duration must be positive")
+    if resolved_actor_id is None and duration is None:
+        raise ValueError("Automated blocks must be temporary")
+
+    user = await _load_user(session, user_id)
+    now = clock.now()
+    if _active_block(user, now):
         raise ConflictError("Account is already blocked")
     user.is_blocked = True
-    user.blocked_until = None
+    user.blocked_until = None if duration is None else now + duration
     await AuditLogService(session).record(
         action="USER_BLOCKED",
         entity_type="User",
         entity_id=user.id,
-        actor_id=_current_user_id(payload),
+        actor_id=resolved_actor_id,
         reason=reason,
     )
-    await session.commit()
+    await session.flush()
     return UserResponse.model_validate(user, from_attributes=True)
+
+
+async def is_blocked(
+    session: AsyncSession,
+    user_id: UUID | None,
+    *,
+    clock: Clock = _clock,
+) -> bool:
+    if user_id is None:
+        raise ValueError("user_id is required")
+    user = await _load_user(session, user_id)
+    return _active_block(user, clock.now())
 
 
 async def unblock_user(
