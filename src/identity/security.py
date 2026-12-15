@@ -13,7 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.core.clock import SystemClock
 from src.identity.models import UserRole
-from src.shared.errors import UnauthorizedError
+from src.shared.errors import ForbiddenError, UnauthorizedError
 
 from .schema import TokenPayload
 
@@ -82,10 +82,23 @@ def get_current_user(
     return token
 
 
+def get_current_admin(
+    token: Annotated[str, Depends(oauth2_scheme)],
+) -> UUID:
+    payload = decode_token(token)
+    if payload.get("role") != UserRole.ADMIN.value:
+        raise ForbiddenError("Admin privileges required")
+    try:
+        return UUID(payload["sub"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise UnauthorizedError("Invalid token payload") from exc
+
+
 __all__ = [
     "AuthSettings",
     "create_token",
     "decode_token",
+    "get_current_admin",
     "hash_password",
     "oauth2_scheme",
     "verify_password",

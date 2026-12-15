@@ -1,5 +1,5 @@
 """Identity service contracts. Each test needs a fresh async db_session."""
-from datetime import timedelta
+from datetime import UTC, timedelta
 from uuid import uuid4
 
 import pytest
@@ -15,7 +15,7 @@ from src.identity.security import (
     hash_password,
     verify_password,
 )
-from src.shared.errors import ConflictError, UnauthorizedError
+from src.shared.errors import ConflictError, NotFoundError, UnauthorizedError
 from src.shared.models import AuditLog
 
 pytestmark = pytest.mark.asyncio
@@ -434,3 +434,253 @@ async def test_conflict_does_not_record_audit_entry(
         )
 
     assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+def _as_utc(value):
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+async def test_block_user_temporary(db_session, customer, admin, clock):
+    now = clock.now()
+    duration = timedelta(minutes=10)
+
+    result = await service.block_user(
+        db_session,
+        customer.id,
+        actor_id=admin.id,
+        reason="Suspicious activity",
+        duration=duration,
+        clock=clock,
+    )
+
+    assert_public_user(result, customer.id)
+    await db_session.refresh(customer)
+    assert customer.is_blocked is True
+    assert _as_utc(customer.blocked_until) == now + duration
+
+
+async def test_block_user_automated_temporary_records_null_actor(
+    db_session, customer, clock
+):
+    now = clock.now()
+    duration = timedelta(minutes=30)
+    reason = "Suspicious transaction activity"
+
+    await service.block_user(
+        db_session,
+        customer.id,
+        actor_id=None,
+        reason=reason,
+        duration=duration,
+        clock=clock,
+    )
+
+    await db_session.refresh(customer)
+    assert customer.is_blocked is True
+    assert _as_utc(customer.blocked_until) == now + duration
+    entry = (await db_session.scalars(select(AuditLog))).one()
+    assert entry.action == "USER_BLOCKED"
+    assert entry.entity_type == "User"
+    assert entry.entity_id == customer.id
+    assert entry.actor_id is None
+    assert entry.reason == reason
+
+
+async def test_block_user_automated_permanent_rejected(db_session, customer):
+    with pytest.raises(ValueError, match="temporary"):
+        await service.block_user(
+            db_session,
+            customer.id,
+            actor_id=None,
+            reason="Suspicious activity",
+        )
+
+    await db_session.refresh(customer)
+    assert customer.is_blocked is False
+    assert customer.blocked_until is None
+    assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+@pytest.mark.parametrize(
+    "duration",
+    [timedelta(0), -timedelta(seconds=1), 5],
+)
+async def test_block_user_invalid_duration(db_session, customer, admin, duration):
+    with pytest.raises(ValueError, match="positive"):
+        await service.block_user(
+            db_session,
+            customer.id,
+            actor_id=admin.id,
+            reason="Suspicious activity",
+            duration=duration,
+        )
+
+    await db_session.refresh(customer)
+    assert customer.is_blocked is False
+    assert customer.blocked_until is None
+    assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+@pytest.mark.parametrize("reason", [None, "", "   ", "x" * 256])
+async def test_block_user_invalid_reason(db_session, customer, admin, reason):
+    with pytest.raises(ValueError):
+        await service.block_user(
+            db_session,
+            customer.id,
+            actor_id=admin.id,
+            reason=reason,
+        )
+
+    await db_session.refresh(customer)
+    assert customer.is_blocked is False
+    assert customer.blocked_until is None
+    assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+async def test_block_user_requires_explicit_actor_id(db_session, customer):
+    with pytest.raises(TypeError):
+        await service.block_user(
+            db_session,
+            customer.id,
+            reason="Suspicious activity",
+        )
+
+    await db_session.refresh(customer)
+    assert customer.is_blocked is False
+    assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+async def test_block_user_rejects_actor_id_with_token(
+    db_session, customer, admin
+):
+    with pytest.raises(ValueError, match="either"):
+        await service.block_user(
+            db_session,
+            customer.id,
+            actor_id=admin.id,
+            token=auth_token(admin),
+            reason="Suspicious activity",
+        )
+
+    await db_session.refresh(customer)
+    assert customer.is_blocked is False
+    assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+async def test_block_user_replaces_expired_temporary_block(
+    db_session, customer, admin, clock
+):
+    customer.is_blocked = True
+    customer.blocked_until = clock.now() - timedelta(minutes=1)
+    await db_session.commit()
+    now = clock.now()
+    duration = timedelta(minutes=15)
+
+    await service.block_user(
+        db_session,
+        customer.id,
+        actor_id=admin.id,
+        reason="New suspicious activity",
+        duration=duration,
+        clock=clock,
+    )
+
+    await db_session.refresh(customer)
+    assert customer.is_blocked is True
+    assert _as_utc(customer.blocked_until) == now + duration
+    entry = (await db_session.scalars(select(AuditLog))).one()
+    assert entry.actor_id == admin.id
+
+
+async def test_block_user_conflicts_with_active_temporary_block(
+    db_session, customer, admin, clock
+):
+    original_until = clock.now() + timedelta(minutes=10)
+    customer.is_blocked = True
+    customer.blocked_until = original_until
+    await db_session.commit()
+
+    with pytest.raises(ConflictError):
+        await service.block_user(
+            db_session,
+            customer.id,
+            actor_id=admin.id,
+            reason="New suspicious activity",
+            duration=timedelta(minutes=20),
+            clock=clock,
+        )
+
+    await db_session.refresh(customer)
+    assert _as_utc(customer.blocked_until) == original_until
+    assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+async def test_block_user_rolls_back_with_caller_transaction(
+    db_session, customer, admin, clock
+):
+    customer_id = customer.id
+    await service.block_user(
+        db_session,
+        customer_id,
+        actor_id=admin.id,
+        reason="Suspicious activity",
+        duration=timedelta(minutes=10),
+        clock=clock,
+    )
+    await db_session.rollback()
+
+    user = await db_session.get(User, customer_id)
+    assert user is not None
+    assert user.is_blocked is False
+    assert user.blocked_until is None
+    assert (await db_session.scalars(select(AuditLog))).all() == []
+
+
+@pytest.mark.parametrize(
+    "blocked, offset, expected",
+    [
+        (False, None, False),
+        (True, None, True),
+        (True, timedelta(minutes=10), True),
+        (True, timedelta(minutes=-10), False),
+    ],
+)
+async def test_is_blocked(
+    db_session, customer, clock, blocked, offset, expected
+):
+    initial_until = None if offset is None else clock.now() + offset
+    customer.is_blocked = blocked
+    customer.blocked_until = initial_until
+    await db_session.commit()
+
+    result = await service.is_blocked(db_session, customer.id, clock=clock)
+
+    assert result is expected
+    await db_session.refresh(customer)
+    assert customer.is_blocked is blocked
+    assert (customer.blocked_until is None) is (initial_until is None)
+
+
+async def test_is_blocked_unknown_user(db_session, clock):
+    with pytest.raises(NotFoundError):
+        await service.is_blocked(db_session, uuid4(), clock=clock)
+
+
+async def test_is_blocked_missing_user_id(db_session, clock):
+    with pytest.raises(ValueError):
+        await service.is_blocked(db_session, None, clock=clock)
+
+
+async def test_public_identity_block_interface(db_session, customer, clock):
+    from src.identity import block_user, is_blocked
+
+    await block_user(
+        db_session,
+        customer.id,
+        actor_id=None,
+        reason="Suspicious transaction activity",
+        duration=timedelta(minutes=30),
+        clock=clock,
+    )
+
+    assert await is_blocked(db_session, customer.id, clock=clock) is True

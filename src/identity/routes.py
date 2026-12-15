@@ -1,10 +1,11 @@
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Body
 from pydantic import EmailStr
 
-from .dependency import CurrentUser, SessionDB
-from .schema import LoginRequest, ReadUser, Token, UserResponse
+from .dependency import CurrentAdmin, CurrentUser, SessionDB
+from .schema import BlockRequest, LoginRequest, ReadUser, Token, UserResponse
 from .service import (
     block_user as block_user_service,
 )
@@ -64,10 +65,23 @@ async def read_user(
 async def block_user(
     user_id: UUID,
     db: SessionDB,
-    token: CurrentUser,
-    reason: str = Body(..., embed=True),
+    admin_id: CurrentAdmin,
+    data: BlockRequest,
 ) -> UserResponse:
-    return await block_user_service(db, user_id, token=token, reason=reason)
+    duration = (
+        timedelta(minutes=data.duration_minutes)
+        if data.duration_minutes is not None
+        else None
+    )
+    response = await block_user_service(
+        db,
+        user_id,
+        actor_id=admin_id,
+        reason=data.reason,
+        duration=duration,
+    )
+    await db.commit()
+    return response
 
 
 @user_router.post("/{user_id}/unblock")
