@@ -1,0 +1,25 @@
+"""build_fee_service: the Fees public service wired to the database and configuration.
+
+The commission rate comes from the business configuration (``config/business.yaml``),
+not from code (brief section 2.6, NFR-7).
+"""
+
+from __future__ import annotations
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.core.config import get_business_config
+from src.fees.domain.service import FeeService
+from src.fees.repository import SqlFeeRuleRepository, SqlLimitConfigRepository
+
+
+def build_fee_service(db: AsyncSession) -> FeeService:
+    """A FeeService that reads the stored rules and limits on every call."""
+    return FeeService(
+        rules=SqlFeeRuleRepository(db),
+        limits=SqlLimitConfigRepository(db),
+        commission_rate=get_business_config().commission.rate,
+    )
+
+
+__all__ = ["build_fee_service"]
