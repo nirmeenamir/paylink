@@ -7,12 +7,17 @@ from uuid import UUID
 
 from src.notifications.models import NotificationChannel, NotificationStatus
 from src.notifications.senders import ChannelSender, Recipient
-from src.notifications.templates import render, template_for
+from src.notifications.templates import RenderedMessage, render, template_for
 from src.payment.events import PaymentEvent
 
 logger = logging.getLogger("paylink.notifications.service")
 
 Sleep = Callable[[float], Awaitable[None]]
+DELIVERY_ORDER = (
+    NotificationChannel.SMS,
+    NotificationChannel.PUSH,
+    NotificationChannel.EMAIL,
+)
 
 
 class NotificationRepository(Protocol):
@@ -36,6 +41,10 @@ class NotificationRepository(Protocol):
 
 
 class NotificationService:
+    """Stores one record per (event_id, channel); makes 1 + max_retries attempts,
+    never raises from handle, and marks failures UNDELIVERED after the last attempt.
+    """
+
     def __init__(
         self,
         repository: NotificationRepository,
@@ -51,11 +60,7 @@ class NotificationService:
         self.retry_delays = retry_delays
 
     async def handle(self, event: PaymentEvent) -> None:
-        for channel in (
-            NotificationChannel.SMS,
-            NotificationChannel.PUSH,
-            NotificationChannel.EMAIL,
-        ):
+        for channel in DELIVERY_ORDER:
             try:
                 await self._deliver(event, channel)
             except Exception:
@@ -91,17 +96,35 @@ class NotificationService:
             phone=event.customer_phone,
             email=event.customer_email,
         )
+        if not await self._send_with_retries(
+            sender,
+            recipient,
+            message,
+            event.reference,
+            notification_id,
+        ):
+            self.repository.set_status(notification_id, NotificationStatus.UNDELIVERED)
+
+    async def _send_with_retries(
+        self,
+        sender: ChannelSender,
+        recipient: Recipient,
+        message: RenderedMessage,
+        reference: str,
+        notification_id: UUID,
+    ) -> bool:
         for attempt in range(self.max_retries + 1):
             if attempt > 0:
-                await self.sleep(
-                    self.retry_delays[min(attempt - 1, len(self.retry_delays) - 1)]
-                )
+                await self.sleep(self._delay_before_retry(attempt))
             self.repository.record_attempt(notification_id)
             try:
-                await sender.send(recipient, message, event.reference)
+                await sender.send(recipient, message, reference)
             except Exception:
                 continue
             self.repository.set_status(notification_id, NotificationStatus.SENT)
-            return
+            return True
 
-        self.repository.set_status(notification_id, NotificationStatus.UNDELIVERED)
+        return False
+
+    def _delay_before_retry(self, retry_number: int) -> float:
+        return self.retry_delays[min(retry_number - 1, len(self.retry_delays) - 1)]
