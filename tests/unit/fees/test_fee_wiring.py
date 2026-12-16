@@ -6,6 +6,7 @@ from datetime import date
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 
 from src.fees import FeeService, build_fee_service
 from src.fees.domain.admin import FeeAdminService
@@ -19,7 +20,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 TODAY = date(2026, 12, 16)
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def seeded(db_session):
     service_id = uuid4()
     db_session.add_all(
