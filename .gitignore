@@ -19,3 +19,6 @@ htmlcov/
 Thumbs.db
 
 *.pdf
+
+# Local agent instructions
+AGENTS.md
