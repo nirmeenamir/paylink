@@ -17,6 +17,7 @@ Rules for the team:
 | 5  | Notification service (retry 3 times, then UNDELIVERED; idempotent per event and channel)                | Nirmeen         | `365702d`     | `1ae07c0`     | `27c45e3`     |
 | 6 | Commissions table, repository and commission service | Habiba | `7bc1ab1` | `54be3da` | `76802c5` |
 | 7 | Fees admin routes (limits, fee rules, promotions) | Habiba | `4c60796` | `df17c60` | `b587d73` |
+| 8 | Fees/Fraud public interfaces and real wiring (builders, payment-history adapter) | Habiba | `eef8a27` | `0dd0499` | `40f8431` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -179,6 +180,34 @@ ERROR tests/unit/fees/test_fees_routes.py
 - The repeated `try/except ValueError` + `commit()` block in the four endpoints moved into `_apply(db, operation)`.
 
 Smoke test against a real SQLite session (no overrides): `PATCH /admin/fees/limits/basic` returns 200, writes `limit_config.updated` to `audit_logs` with the admin id and old/new values, and the stored row is updated. Coverage of `src/fees/domain` unchanged; full unit suite `918 passed`, `ruff check .` clean.
+
+## 8. Fees/Fraud public interfaces and real wiring
+
+- Requirements: ADR-003 (other modules get data through the owner's public interface, never its tables), ADR-002 (the money path calls Fraud and Fees directly inside one transaction); FR-16, FR-17, FR-18, FR-19, FR-21.
+- Tests: `tests/unit/fees/test_fees_exports.py`, `tests/unit/fees/test_fee_wiring.py`, `tests/unit/fraud/test_fraud_exports.py`, `tests/unit/fraud/test_fraud_wiring.py` (13 tests, in-memory SQLite).
+- Code: `src/fees/__init__.py` (public names), `src/fees/factory.py` (`build_fee_service`), `src/fraud/__init__.py` (public names), `src/fraud/factory.py` (`build_fraud_chain`), `src/fraud/adapters/payment.py` (`SqlPaymentHistory`).
+
+**Red** (`eef8a27`): the four test files were added with no exports, builders or adapter.
+Running those four files fails at collection and on the interface names:
+
+```
+ImportError: cannot import name 'FeeService' from 'src.fees'
+ImportError: cannot import name 'FraudChain' from 'src.fraud'
+2 errors during collection
+tests/unit/fees/test_fees_exports.py::test_the_public_interface_names_are_exported FAILED
+tests/unit/fraud/test_fraud_exports.py::test_the_public_interface_names_are_exported FAILED
+5 failed
+```
+
+**Green** (`0dd0499`): `src/fees/__init__.py` exports `FeeService`, `FeeAdminService`, `FeeQuote`, `FeeRule`, `FeeRuleConfig`, `LimitConfig`, `calculate_commission` and `build_fee_service`; `build_fee_service(db)` wires `FeeService` to the SQL repositories with the commission rate from `config/business.yaml`. `src/fraud/__init__.py` exports `FraudChain`, `FraudRequest`, `FraudResult`, `FraudCode`, `FraudRule`, the three rules, the three ports and `build_fraud_chain`; `build_fraud_chain(db, clock)` wires `DailyLimitRule` (limits from `build_fee_service`), `VelocityRule` and `BlockedAccountRule` (Identity) with the numbers from `get_business_config().fraud`, and `SqlPaymentHistory` calls Payment's public `total_paid_on` and `count_since`. Result: `13 passed`.
+
+**Refactor** (`40f8431`): behaviour unchanged, tests still `13 passed`.
+- The repeated `User(...)` setup in `test_fraud_wiring.py` moved into one `add_customer` helper.
+
+**Fix** (`c9ee35d`): the async `seeded` fixture in `test_fee_wiring.py` used `@pytest.fixture`; it became `@pytest_asyncio.fixture` so pytest-asyncio handles it (the CI had 2 setup errors).
+
+Full unit suite: `919 passed`; coverage of `src/*/domain` 96.04% (gate 70%); `ruff check .` clean.
+
 
 
 
