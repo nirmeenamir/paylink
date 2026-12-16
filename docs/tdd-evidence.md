@@ -15,6 +15,7 @@ Rules for the team:
 | 3 | Admin edits fees, limits and promotions with audit | Habiba | `6acd830` | `91fa1c5` | `a3c2976` |
 | 4 | TODO (Abdallah) | Abdallah | TODO | TODO | TODO |
 | 5  | Notification service (retry 3 times, then UNDELIVERED; idempotent per event and channel)                | Nirmeen         | `365702d`     | `1ae07c0`     | `27c45e3`     |
+| 6 | Commissions table, repository and commission service | Habiba | `7bc1ab1` | `54be3da` | `76802c5` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -127,5 +128,35 @@ ERROR tests/unit/notifications/test_notification_service.py
 - The retry loop moved into `_send_with_retries`.
 - The delay choice moved into `_delay_before_retry`.
 - The channel order became the constant `DELIVERY_ORDER`.
+
+
+## 6. Commissions table, repository and commission service
+
+- Requirements: FR-17 (agent commission on a completed agent payment), US-17 acceptance criteria 2 and 3; ER diagram `commissions` row; ADR-003 (Fees owns `commissions`, Wallet writes the ledger entry).
+- Tests: `tests/unit/fees/test_commission_model.py`, `test_commission_repository.py`, `test_commission_service.py`, `tests/unit/test_commissions_migration.py` (25 tests) and the in-memory fake `InMemoryCommissionRepository` in `tests/fakes/fees_repos.py`.
+- Code: `src/fees/domain/commission.py` (`CommissionService`), `src/fees/domain/config.py` (`CommissionConfig`), `src/fees/domain/ports.py` (`CommissionRepository`), `src/fees/models.py` (`CommissionModel`), `src/fees/repository.py` (`SqlCommissionRepository`), migration `alembic/versions/20261216_1700_a1b2c3d4e5f6_add_commissions.py`.
+
+**Red** (`7bc1ab1`): the four test files and the fake were added with no implementation.
+Running `pytest tests/unit/fees/test_commission_model.py tests/unit/fees/test_commission_repository.py tests/unit/fees/test_commission_service.py tests/unit/test_commissions_migration.py -q` fails at collection:
+
+```
+ImportError: cannot import name 'CommissionModel' from 'src.fees.models'
+ImportError: cannot import name 'CommissionConfig' from 'src.fees.domain.config'
+ImportError: cannot import name 'CommissionService' from 'src.fees.domain.commission'
+ERROR tests/unit/fees/test_commission_model.py
+ERROR tests/unit/fees/test_commission_repository.py
+ERROR tests/unit/fees/test_commission_service.py
+ERROR tests/unit/test_commissions_migration.py
+4 errors
+```
+
+**Green** (`54be3da`): the simplest implementation that passes: `CommissionModel` (`payment_id` UNIQUE FK to `payments`, `agent_id` FK to `users`, `amount` NUMERIC(18,2), `rate` NUMERIC(5,4), CHECK `amount >= 0` and `0 <= rate <= 1`), the migration with `down_revision = 80b611d57904` (still one Alembic head), `SqlCommissionRepository` (`get_by_payment`, `save`) and `CommissionService.record(payment_id, agent_id, fee)` that computes `fee * rate` and returns the existing row when the payment already has a commission (idempotent, US-17). Result: `168 passed` in `tests/unit/fees` + the migration test.
+
+**Refactor** (`76802c5`): behaviour unchanged, tests still `168 passed`.
+- `CommissionModel.apply(config)` added, following `FeeRuleModel.apply` and `LimitConfigModel.apply`.
+- `SqlCommissionRepository.save` now uses the shared `_upsert` helper instead of copying the fields by hand.
+
+Coverage of `src/fees/domain`: `commission.py` 100%, `config.py` 100%; overall domain coverage 95.92% (gate 70%).
+
 
 
