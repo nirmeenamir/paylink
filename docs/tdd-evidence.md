@@ -14,6 +14,7 @@ Rules for the team:
 | 2 | Fraud chain (daily limit, velocity, blocked account) | Habiba | `8ab9394` | `1904907` | `0230480` |
 | 3 | Admin edits fees, limits and promotions with audit | Habiba | `6acd830` | `91fa1c5` | `a3c2976` |
 | 4 | TODO (Abdallah) | Abdallah | TODO | TODO | TODO |
+| 5  | Notification service (retry 3 times, then UNDELIVERED; idempotent per event and channel)                | Nirmeen         | `365702d`     | `1ae07c0`     | `27c45e3`     |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -104,3 +105,27 @@ Result: `90 passed` (52 existing and 38 new).
 Coverage: `config.py` 100%, `admin.py` 90%.
 
 ## 4. TODO (Abdallah)
+
+## 5. Notification service
+
+- Requirements: FR-22 (SMS and push on completion and failure), FR-23 (failed notifications retried 3 times, then undelivered); brief section 2.6 and hard case 5.
+- Tests: `tests/unit/notifications/test_notification_service.py` (15 tests) and the fakes in `tests/fakes/notifications.py` (no test waits for real time: the sleep is injected).
+- Code: `src/notifications/service.py`.
+
+**Red** (`365702d`): the tests and fakes were added with no implementation.
+Running `pytest tests/unit/notifications/test_notification_service.py -q` fails at collection:
+
+```
+ModuleNotFoundError: No module named 'src.notifications.service'
+ERROR tests/unit/notifications/test_notification_service.py
+1 error
+```
+
+**Green** (`1ae07c0`): the simplest implementation that passes: `NotificationService.handle` sends one notification per channel (SMS, push, email), creates one record per (event_id, channel), retries a failed send (1 attempt + 3 retries, delays 1, 2 and 4 seconds), then marks it `UNDELIVERED`. `handle` never raises, so a notification failure cannot affect the payment. Result: `15 passed`.
+
+**Refactor** (`27c45e3`): behaviour unchanged, tests still `15 passed`.
+- The retry loop moved into `_send_with_retries`.
+- The delay choice moved into `_delay_before_retry`.
+- The channel order became the constant `DELIVERY_ORDER`.
+
+
