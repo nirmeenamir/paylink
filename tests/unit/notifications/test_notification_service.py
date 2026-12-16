@@ -5,10 +5,10 @@ from dataclasses import replace
 from uuid import UUID, uuid4
 
 import pytest
-from src.notifications.service import NotificationService
 
 from src.notifications.models import NotificationChannel, NotificationStatus
 from src.notifications.senders import DeliveryError, Recipient
+from src.notifications.service import NotificationService
 from src.notifications.templates import (
     PAYMENT_COMPLETED,
     PAYMENT_FAILED,
