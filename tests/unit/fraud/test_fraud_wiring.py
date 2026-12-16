@@ -11,6 +11,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import pytest_asyncio
 
 from src.biller_catalog.models import BillerModel, BillerServiceModel
 from src.fees.models import LimitConfigModel
@@ -65,7 +66,20 @@ async def add_payment(
     return payment
 
 
-@pytest.fixture
+async def add_customer(db_session, phone: str, **overrides) -> User:
+    customer = User(
+        full_name="Sara",
+        phone=phone,
+        email=f"{phone}@example.org",
+        password_hash="x",
+        **overrides,
+    )
+    db_session.add(customer)
+    await db_session.flush()
+    return customer
+
+
+@pytest_asyncio.fixture
 async def limit_config(db_session):
     db_session.add(
         LimitConfigModel(
@@ -90,11 +104,7 @@ async def test_sql_payment_history_reads_the_payments_through_the_payment_servic
     db_session,
 ):
     service = await add_service(db_session)
-    customer = User(
-        full_name="Sara", phone="01010000001", email="sara@example.org", password_hash="x"
-    )
-    db_session.add(customer)
-    await db_session.flush()
+    customer = await add_customer(db_session, "01010000001")
     day = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
     await add_payment(db_session, customer, service, "100.00", day)
     await add_payment(
@@ -113,11 +123,7 @@ async def test_the_chain_rejects_a_payment_above_the_daily_limit(
     db_session, limit_config
 ):
     service = await add_service(db_session)
-    customer = User(
-        full_name="Sara", phone="01010000002", email="sara2@example.org", password_hash="x"
-    )
-    db_session.add(customer)
-    await db_session.flush()
+    customer = await add_customer(db_session, "01010000002")
     clock = FakeClock()
     await add_payment(db_session, customer, service, "4900.00", clock.now())
 
@@ -130,15 +136,7 @@ async def test_the_chain_rejects_a_payment_above_the_daily_limit(
 
 
 async def test_the_chain_rejects_a_blocked_account(db_session, limit_config):
-    customer = User(
-        full_name="Sara",
-        phone="01010000003",
-        email="sara3@example.org",
-        password_hash="x",
-        is_blocked=True,
-    )
-    db_session.add(customer)
-    await db_session.flush()
+    customer = await add_customer(db_session, "01010000003", is_blocked=True)
     clock = FakeClock()
 
     chain = build_fraud_chain(db_session, clock=clock)
@@ -149,11 +147,7 @@ async def test_the_chain_rejects_a_blocked_account(db_session, limit_config):
 
 
 async def test_the_chain_passes_a_fresh_account(db_session, limit_config):
-    customer = User(
-        full_name="Sara", phone="01010000004", email="sara4@example.org", password_hash="x"
-    )
-    db_session.add(customer)
-    await db_session.flush()
+    customer = await add_customer(db_session, "01010000004")
     clock = FakeClock()
 
     chain = build_fraud_chain(db_session, clock=clock)
@@ -166,11 +160,7 @@ async def test_the_velocity_rule_blocks_after_five_payments_in_a_minute(
     db_session, limit_config
 ):
     service = await add_service(db_session)
-    customer = User(
-        full_name="Sara", phone="01010000005", email="sara5@example.org", password_hash="x"
-    )
-    db_session.add(customer)
-    await db_session.flush()
+    customer = await add_customer(db_session, "01010000005")
     clock = FakeClock()
     for index in range(5):
         await add_payment(
