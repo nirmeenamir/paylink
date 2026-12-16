@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from src.fees.domain.strategies import FeeStrategy
+from src.fees.domain.validation import zero_or
 from src.shared.money import Money
 
 
@@ -29,7 +30,7 @@ class FeeRule:
         self.strategy = strategy
         self.promo_start = promo_start
         self.promo_end = promo_end
-        self.promotion_fee = Money.zero() if promotion_fee is None else promotion_fee
+        self.promotion_fee = zero_or(promotion_fee)
 
     def is_promotion_active(self, on: date) -> bool:
         if self.promo_start is None or self.promo_end is None:

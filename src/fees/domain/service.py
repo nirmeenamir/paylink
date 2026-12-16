@@ -16,7 +16,7 @@ from src.fees.domain.commission import calculate_commission
 from src.fees.domain.config import LimitConfig
 from src.fees.domain.lookup import require_fee_rule, require_limits
 from src.fees.domain.ports import FeeRuleRepository, LimitConfigRepository
-from src.fees.domain.validation import require_rate
+from src.fees.domain.validation import require_rate, zero_or
 from src.shared.money import Money
 
 
@@ -41,7 +41,7 @@ class FeeService:
         self._rules = rules
         self._limits = limits
         self._commission_rate = commission_rate
-        self._promotion_fee = Money.zero() if promotion_fee is None else promotion_fee
+        self._promotion_fee = zero_or(promotion_fee)
 
     async def calculate_fee(self, service_id: UUID, amount: Money, on_date: date) -> Money:
         config = await require_fee_rule(self._rules, service_id)
