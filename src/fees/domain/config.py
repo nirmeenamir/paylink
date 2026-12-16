@@ -29,6 +29,17 @@ class LimitConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class CommissionConfig:
+    """The agent commission of one payment (one ``commissions`` row)."""
+
+    id: UUID
+    payment_id: UUID
+    agent_id: UUID
+    amount: Money
+    rate: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class FeeRuleConfig:
     """The fee rule of one biller service (one ``fee_rules`` row).
 
