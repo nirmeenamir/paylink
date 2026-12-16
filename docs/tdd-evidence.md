@@ -16,6 +16,7 @@ Rules for the team:
 | 4 | TODO (Abdallah) | Abdallah | TODO | TODO | TODO |
 | 5  | Notification service (retry 3 times, then UNDELIVERED; idempotent per event and channel)                | Nirmeen         | `365702d`     | `1ae07c0`     | `27c45e3`     |
 | 6 | Commissions table, repository and commission service | Habiba | `7bc1ab1` | `54be3da` | `76802c5` |
+| 7 | Fees admin routes (limits, fee rules, promotions) | Habiba | `4c60796` | `df17c60` | `b587d73` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -157,6 +158,27 @@ ERROR tests/unit/test_commissions_migration.py
 - `SqlCommissionRepository.save` now uses the shared `_upsert` helper instead of copying the fields by hand.
 
 Coverage of `src/fees/domain`: `commission.py` 100%, `config.py` 100%; overall domain coverage 95.92% (gate 70%).
+## 7. Fees admin routes (limits, fee rules, promotions)
+
+- Requirements: FR-24 (an admin can edit fee and limit values without redeploying), US-24 acceptance criteria 1–3; FR-25 (every admin action is audited, already done inside `FeeAdminService`).
+- Tests: `tests/unit/fees/test_fees_routes.py` (12 tests) — auth (401/403), limits, fee rule, promotion set/clear, 422 on invalid values, 404 on unknown service, the request-validation path, and that `/main` registers the routes.
+- Code: `src/fees/routes.py` (`fees_router`, `get_fee_admin_service`), `src/fees/schema.py`, `src/main.py` (`include_router(fees_router)`).
+
+**Red** (`4c60796`): the test file was added with no routes module.
+Running `pytest tests/unit/fees/test_fees_routes.py -q` fails at collection:
+
+```
+ModuleNotFoundError: No module named 'src.fees.routes'
+ERROR tests/unit/fees/test_fees_routes.py
+1 error
+```
+
+**Green** (`df17c60`): the endpoints under `/admin/fees`, all guarded by `CurrentAdmin` (admin JWT): `PATCH /admin/fees/limits/{verification_level}`, `PATCH /admin/fees/services/{service_id}/rule`, `PUT` and `DELETE /admin/fees/services/{service_id}/promotion`. Each calls `FeeAdminService` (which audits first and saves), maps `ValueError` to 422 and commits only on success; `get_fee_admin_service` is a dependency so the service can be replaced in tests. `main.py` includes the router. Result: `12 passed`.
+
+**Refactor** (`b587d73`): behaviour unchanged, tests still `12 passed`.
+- The repeated `try/except ValueError` + `commit()` block in the four endpoints moved into `_apply(db, operation)`.
+
+Smoke test against a real SQLite session (no overrides): `PATCH /admin/fees/limits/basic` returns 200, writes `limit_config.updated` to `audit_logs` with the admin id and old/new values, and the stored row is updated. Coverage of `src/fees/domain` unchanged; full unit suite `918 passed`, `ruff check .` clean.
 
 
 
