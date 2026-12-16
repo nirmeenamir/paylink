@@ -28,6 +28,13 @@ class _FixedClock:
         return self._moment
 
 
+def _as_uuid(user_id: str) -> UUID:
+    try:
+        return UUID(user_id)
+    except ValueError as exc:
+        raise ValueError(f"user_id must be a UUID, got {user_id!r}") from exc
+
+
 class IdentityAccountDirectory:
     """Implements the ``AccountDirectory`` port of the fraud rules."""
 
@@ -36,7 +43,7 @@ class IdentityAccountDirectory:
         self._clock = clock or SystemClock()
 
     async def is_blocked(self, user_id: str, at: datetime) -> bool:
-        return await identity.is_blocked(self._session, UUID(user_id), clock=_FixedClock(at))
+        return await identity.is_blocked(self._session, _as_uuid(user_id), clock=_FixedClock(at))
 
     async def block_temporarily(self, user_id: str, until: datetime, reason: str) -> None:
         now = self._clock.now()
@@ -45,7 +52,7 @@ class IdentityAccountDirectory:
         try:
             await identity.block_user(
                 self._session,
-                UUID(user_id),
+                _as_uuid(user_id),
                 actor_id=None,  # the system blocks it, not an admin
                 reason=reason[:_MAX_REASON],
                 duration=until - now,
