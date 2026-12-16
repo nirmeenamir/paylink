@@ -18,6 +18,7 @@ Rules for the team:
 | 6 | Commissions table, repository and commission service | Habiba | `7bc1ab1` | `54be3da` | `76802c5` |
 | 7 | Fees admin routes (limits, fee rules, promotions) | Habiba | `4c60796` | `df17c60` | `b587d73` |
 | 8 | Fees/Fraud public interfaces and real wiring (builders, payment-history adapter) | Habiba | `eef8a27` | `0dd0499` | `40f8431` |
+| 9 | NFR-7 configurability: the promotion fee comes from configuration | Habiba | `577f2cd` | `7754c3b` | `6bbb636` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -211,3 +212,24 @@ Full unit suite: `919 passed`; coverage of `src/*/domain` 96.04% (gate 70%); `ru
 
 
 
+
+## 9. NFR-7 configurability: the promotion fee comes from configuration
+
+- Requirements: NFR-7 Configurability (business rules from configuration, 0 hard-coded values); FR-16 acceptance criterion 3 (promotion fee).
+- Tests: `tests/unit/fees/test_nfr7_configurability.py`, `tests/unit/fraud/test_nfr7_configurability.py`, `tests/unit/test_nfr7_biller_timeout.py` (4 tests).
+- Code: `src/fees/domain/fee_rule.py`, `src/fees/domain/config.py`, `src/fees/domain/service.py`, `src/fees/domain/validation.py`, `src/fees/factory.py`.
+
+**Red** (`577f2cd`): the three test files were added before the code. Three tests pass on the existing configuration (commission rate, biller timeout, velocity settings); one fails because `FeeRule.calculate` returns `Money.zero()` and ignores `fees.promotion_fee` from `config/business.yaml`:
+
+```
+AssertionError: assert Money('0.00') == Money('1.50')
+tests/unit/fees/test_nfr7_configurability.py::test_changing_the_promotion_fee_config_changes_the_fee_in_a_promotion
+1 failed, 3 passed
+```
+
+**Green** (`7754c3b`): `FeeRule` takes a `promotion_fee` (default zero), `FeeRuleConfig.to_rule(promotion_fee=...)` passes it, `FeeService` receives it, and `build_fee_service` reads `fees.promotion_fee` from the business configuration. Result: `4 passed`.
+
+**Refactor** (`6bbb636`): behaviour unchanged, tests still `4 passed`.
+- The repeated `Money.zero() if value is None else value` moved into `validation.zero_or`.
+
+Full unit suite: `960 passed`; coverage of `src/*/domain` 95.95% (gate 70%); `ruff check .` clean.
