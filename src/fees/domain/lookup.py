@@ -17,7 +17,7 @@ async def require_fee_rule(rules: FeeRuleRepository, service_id: UUID) -> FeeRul
 
 
 async def require_limits(limits: LimitConfigRepository, verification_level: str) -> LimitConfig:
-    config = await limits.get(verification_level)
+    config = await limits.get(verification_level.lower())
     if config is None:
         raise NotFoundError(f"no limits for level {verification_level}")
     return config
