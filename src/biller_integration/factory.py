@@ -1,12 +1,4 @@
-"""Biller adapter factory (Factory pattern).
 
-Payment asks for the adapter of a biller by its code (the port is
-`BillerAdapterProvider`, owned by Payment). This is the only place that knows
-which adapter class belongs to which code and which settings it needs.
-
-Adding a biller (hard case 8) means a new adapter file and one `register`
-call. Payment, the catalog and every other module stay as they are.
-"""
 
 from __future__ import annotations
 
@@ -50,6 +42,34 @@ class BillerAdapterFactory:
         return sorted(self._builders)
 
 
+def _electroco(settings: BillerSettings, timeout: float) -> Callable[[], BillerAdapter]:
+    return lambda: ElectroCoAdapter(
+        settings.electroco_base_url,
+        api_version=settings.electroco_api_version,
+        timeout=timeout,
+    )
+
+
+def _aquaco(settings: BillerSettings, timeout: float) -> Callable[[], BillerAdapter]:
+    return lambda: AquaCoAdapter(settings.aquaco_base_url, timeout=timeout)
+
+
+def _topupnet(settings: BillerSettings, timeout: float) -> Callable[[], BillerAdapter]:
+    return lambda: TopUpNetAdapter(
+        settings.topupnet_base_url,
+        callback_url=settings.topupnet_callback_url,
+        timeout=timeout,
+    )
+
+
+# One row per live biller: its code and how to build its adapter.
+_LIVE_BILLERS = (
+    (ElectroCoAdapter.code, _electroco),
+    (AquaCoAdapter.code, _aquaco),
+    (TopUpNetAdapter.code, _topupnet),
+)
+
+
 def build_default_factory(
     settings: BillerSettings | None = None,
     timeout: float | None = None,
@@ -64,24 +84,6 @@ def build_default_factory(
         timeout = float(get_business_config().payments.biller_timeout_seconds)
 
     factory = BillerAdapterFactory()
-    factory.register(
-        ElectroCoAdapter.code,
-        lambda: ElectroCoAdapter(
-            settings.electroco_base_url,
-            api_version=settings.electroco_api_version,
-            timeout=timeout,
-        ),
-    )
-    factory.register(
-        AquaCoAdapter.code,
-        lambda: AquaCoAdapter(settings.aquaco_base_url, timeout=timeout),
-    )
-    factory.register(
-        TopUpNetAdapter.code,
-        lambda: TopUpNetAdapter(
-            settings.topupnet_base_url,
-            callback_url=settings.topupnet_callback_url,
-            timeout=timeout,
-        ),
-    )
+    for code, make_builder in _LIVE_BILLERS:
+        factory.register(code, make_builder(settings, timeout))
     return factory
