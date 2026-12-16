@@ -68,13 +68,4 @@ class SqlCommissionRepository:
         return None if row is None else row.to_domain()
 
     async def save(self, config: CommissionConfig) -> None:
-        self._session.add(
-            CommissionModel(
-                id=config.id,
-                payment_id=config.payment_id,
-                agent_id=config.agent_id,
-                amount=config.amount,
-                rate=config.rate,
-            )
-        )
-        await self._session.flush()
+        await _upsert(self._session, CommissionModel, config, config.id)

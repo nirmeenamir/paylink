@@ -135,3 +135,9 @@ class CommissionModel(Base):
             amount=self.amount,
             rate=self.rate,
         )
+
+    def apply(self, config: CommissionConfig) -> None:
+        self.payment_id = config.payment_id
+        self.agent_id = config.agent_id
+        self.amount = config.amount
+        self.rate = config.rate
