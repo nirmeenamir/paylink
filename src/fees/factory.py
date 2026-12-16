@@ -15,10 +15,12 @@ from src.fees.repository import SqlFeeRuleRepository, SqlLimitConfigRepository
 
 def build_fee_service(db: AsyncSession) -> FeeService:
     """A FeeService that reads the stored rules and limits on every call."""
+    config = get_business_config()
     return FeeService(
         rules=SqlFeeRuleRepository(db),
         limits=SqlLimitConfigRepository(db),
-        commission_rate=get_business_config().commission.rate,
+        commission_rate=config.commission.rate,
+        promotion_fee=config.fees.promotion_fee,
     )
 
 

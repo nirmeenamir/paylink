@@ -35,15 +35,17 @@ class FeeService:
         rules: FeeRuleRepository,
         limits: LimitConfigRepository,
         commission_rate: Decimal,
+        promotion_fee: Money | None = None,
     ) -> None:
         require_rate(commission_rate, "commission_rate")
         self._rules = rules
         self._limits = limits
         self._commission_rate = commission_rate
+        self._promotion_fee = Money.zero() if promotion_fee is None else promotion_fee
 
     async def calculate_fee(self, service_id: UUID, amount: Money, on_date: date) -> Money:
         config = await require_fee_rule(self._rules, service_id)
-        return config.to_rule().calculate(amount, on=on_date)
+        return config.to_rule(self._promotion_fee).calculate(amount, on=on_date)
 
     async def quote(self, service_id: UUID, amount: Money, on_date: date) -> FeeQuote:
         fee = await self.calculate_fee(service_id, amount, on_date)
