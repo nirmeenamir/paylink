@@ -7,6 +7,7 @@ database changes together in one transaction (ADR-001).
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -14,6 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.fees.domain.config import FeeRuleConfig, LimitConfig
 from src.fees.models import FeeRuleModel, LimitConfigModel
+
+
+async def _upsert(session: AsyncSession, model: type[Any], config: Any, config_id: UUID) -> None:
+    """Change the row with this id, or add it when it does not exist yet."""
+    row = await session.get(model, config_id)
+    if row is None:
+        row = model(id=config_id)
+        session.add(row)
+    row.apply(config)
+    await session.flush()
 
 
 class SqlFeeRuleRepository:
@@ -27,12 +38,7 @@ class SqlFeeRuleRepository:
         return None if row is None else row.to_domain()
 
     async def save(self, config: FeeRuleConfig) -> None:
-        row = await self._session.get(FeeRuleModel, config.id)
-        if row is None:
-            row = FeeRuleModel(id=config.id)
-            self._session.add(row)
-        row.apply(config)
-        await self._session.flush()
+        await _upsert(self._session, FeeRuleModel, config, config.id)
 
 
 class SqlLimitConfigRepository:
@@ -48,9 +54,4 @@ class SqlLimitConfigRepository:
         return None if row is None else row.to_domain()
 
     async def save(self, config: LimitConfig) -> None:
-        row = await self._session.get(LimitConfigModel, config.id)
-        if row is None:
-            row = LimitConfigModel(id=config.id)
-            self._session.add(row)
-        row.apply(config)
-        await self._session.flush()
+        await _upsert(self._session, LimitConfigModel, config, config.id)
