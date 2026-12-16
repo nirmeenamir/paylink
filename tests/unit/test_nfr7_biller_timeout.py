@@ -15,13 +15,6 @@ from src.core.config import get_business_config
 pytestmark = pytest.mark.unit
 
 
-@pytest.fixture
-def config_override(monkeypatch):
-    """Set PAYLINK_* env overrides and refresh the cached BusinessConfig."""
-    yield
-    get_business_config.cache_clear()
-
-
 def test_changing_the_biller_timeout_config_changes_the_adapters(monkeypatch):
     monkeypatch.setenv("PAYLINK_PAYMENTS__BILLER_TIMEOUT_SECONDS", "7")
     get_business_config.cache_clear()
