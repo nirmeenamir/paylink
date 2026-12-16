@@ -37,6 +37,7 @@ class FeeAdminService:
         min_payment: Money,
         max_payment: Money,
     ) -> None:
+        verification_level = verification_level.lower()
         current = await require_limits(self._limits, verification_level)
         await self._validate_limits(verification_level, daily_limit, min_payment, max_payment)
 
