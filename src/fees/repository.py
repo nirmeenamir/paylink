@@ -13,8 +13,8 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.fees.domain.config import FeeRuleConfig, LimitConfig
-from src.fees.models import FeeRuleModel, LimitConfigModel
+from src.fees.domain.config import CommissionConfig, FeeRuleConfig, LimitConfig
+from src.fees.models import CommissionModel, FeeRuleModel, LimitConfigModel
 
 
 async def _upsert(session: AsyncSession, model: type[Any], config: Any, config_id: UUID) -> None:
@@ -55,3 +55,17 @@ class SqlLimitConfigRepository:
 
     async def save(self, config: LimitConfig) -> None:
         await _upsert(self._session, LimitConfigModel, config, config.id)
+
+
+class SqlCommissionRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_payment(self, payment_id: UUID) -> CommissionConfig | None:
+        row = await self._session.scalar(
+            select(CommissionModel).where(CommissionModel.payment_id == payment_id)
+        )
+        return None if row is None else row.to_domain()
+
+    async def save(self, config: CommissionConfig) -> None:
+        await _upsert(self._session, CommissionModel, config, config.id)

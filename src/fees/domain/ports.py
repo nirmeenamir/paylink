@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 from uuid import UUID
 
-from src.fees.domain.config import FeeRuleConfig, LimitConfig
+from src.fees.domain.config import CommissionConfig, FeeRuleConfig, LimitConfig
 
 
 class FeeRuleRepository(Protocol):
@@ -18,6 +18,12 @@ class LimitConfigRepository(Protocol):
     async def get(self, verification_level: str) -> LimitConfig | None: ...
 
     async def save(self, config: LimitConfig) -> None: ...
+
+
+class CommissionRepository(Protocol):
+    async def get_by_payment(self, payment_id: UUID) -> CommissionConfig | None: ...
+
+    async def save(self, config: CommissionConfig) -> None: ...
 
 
 class AuditPort(Protocol):

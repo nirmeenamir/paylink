@@ -6,9 +6,13 @@ Until those exist, the admin tests use these fakes.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from src.fees.domain.config import FeeRuleConfig, LimitConfig
+
+if TYPE_CHECKING:
+    from src.fees.domain.config import CommissionConfig
 
 
 class InMemoryFeeRuleRepository:
@@ -31,3 +35,18 @@ class InMemoryLimitConfigRepository:
 
     async def save(self, config: LimitConfig) -> None:
         self._by_level[config.verification_level] = config
+
+
+class InMemoryCommissionRepository:
+    def __init__(self, configs: list[CommissionConfig] | None = None) -> None:
+        self.saved: list[CommissionConfig] = []
+        self._by_payment: dict[UUID, CommissionConfig] = {
+            c.payment_id: c for c in configs or []
+        }
+
+    async def get_by_payment(self, payment_id: UUID) -> CommissionConfig | None:
+        return self._by_payment.get(payment_id)
+
+    async def save(self, config: CommissionConfig) -> None:
+        self.saved.append(config)
+        self._by_payment[config.payment_id] = config

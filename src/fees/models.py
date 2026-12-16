@@ -1,7 +1,4 @@
-"""Tables owned by the Fees module (ADR-003): fee_rules and limit_configs.
-
-``commissions`` is added later, when the ``payments`` table exists (it points at it).
-"""
+"""Tables owned by the Fees module (ADR-003): fee_rules, limit_configs and commissions."""
 
 from __future__ import annotations
 
@@ -14,7 +11,7 @@ from sqlalchemy import CheckConstraint, Date, Enum, ForeignKey, Numeric, String,
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.core.database import Base
-from src.fees.domain.config import FeeRuleConfig, LimitConfig
+from src.fees.domain.config import CommissionConfig, FeeRuleConfig, LimitConfig
 from src.shared.money import Money, MoneyType
 
 
@@ -111,3 +108,36 @@ class LimitConfigModel(Base):
         self.daily_limit = config.daily_limit
         self.min_payment = config.min_payment
         self.max_payment = config.max_payment
+
+
+class CommissionModel(Base):
+    """The agent commission of one payment (``payments`` is 1 -> 0..1 ``commissions``)."""
+
+    __tablename__ = "commissions"
+    __table_args__ = (
+        CheckConstraint("amount >= 0", name="amount_non_negative"),
+        CheckConstraint("rate >= 0 AND rate <= 1", name="rate_range"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    payment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("payments.id"), unique=True, nullable=False
+    )
+    agent_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), nullable=False)
+    amount: Mapped[Money] = mapped_column(MoneyType(), nullable=False)
+    rate: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
+
+    def to_domain(self) -> CommissionConfig:
+        return CommissionConfig(
+            id=self.id,
+            payment_id=self.payment_id,
+            agent_id=self.agent_id,
+            amount=self.amount,
+            rate=self.rate,
+        )
+
+    def apply(self, config: CommissionConfig) -> None:
+        self.payment_id = config.payment_id
+        self.agent_id = config.agent_id
+        self.amount = config.amount
+        self.rate = config.rate
