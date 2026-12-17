@@ -49,7 +49,7 @@ ELECTROCO_V2_CHECK_TIMESTAMP=true
 ```
 
 `ELECTROCO_API_VERSION` is the only switch the app needs for the v2 change request (adapter code and config only).
-`TOPUPNET_CALLBACK_URL` is the URL PayLink sends to TopUpNet. The callback endpoint itself belongs to the app, so Sama decides the final path.
+`TOPUPNET_CALLBACK_URL` is the URL PayLink sends to TopUpNet. The callback endpoint is `POST /callbacks/topupnet` (decided by Sama; implemented in `src/biller_integration/routes.py`).
 `AQUACO_FAST=true` makes AquaCo answer instantly (section 5). Use it for automated tests and the load test. A runtime `normal_delay_seconds` value overrides it.
 `ELECTROCO_V2_CHECK_TIMESTAMP=false` turns off only the 300 second timestamp check of ElectroCo v2 (section 4.2). The signature check always stays on.
 
@@ -493,10 +493,10 @@ Habiba and Sama should test both the "recorded" and the "not recorded" paths. Th
 
 ## 11. Open points
 
-- Final path of the TopUpNet callback endpoint in the app: Sama.
+- ~~Final path of the TopUpNet callback endpoint in the app~~ — resolved: `POST /callbacks/topupnet` (§12.6).
 - Refusal rules differ on purpose, but they are **our decision, not the brief's**: ElectroCo refuses any amount different from the bill (`AMOUNT_MISMATCH`), AquaCo refuses only an amount above the bill (partial payments are accepted). Keep or align?
 - What the single-payment limits (5 and 10,000) and the daily limit apply to: the **bill amount** or the **total with the service fee**. It changes the expected result for meters `10000005` and `10000008`. Decide with Abdallah (owner of the fraud chain), write it in `docs/requirements.md`, then fix the "Use" column of those meters here.
-- How many SMS requests hard case 5 expects in `/_control/requests`: 4 (first attempt plus 3 retries, the suggested reading of "retried 3 times") or 3. Decide with Sama and write the number in the test.
+- ~~How many SMS requests hard case 5 expects in `/_control/requests`~~ — resolved: 4 (initial attempt plus 3 retries), written in `tests/hard_cases/test_hc5_sms_down.py` (§12.6).
 - Business day for the daily limit: Cairo midnight or UTC. It affects the tests with the fake clock. Settlement files use UTC dates either way.
 - Real timing of the TopUpNet callback in the demo: Nirmeen sets it with `callback_delay_seconds`.
 
@@ -550,3 +550,8 @@ v1.8: ElectroCo v2 implemented; decisions in 12.1/12.2.
 - `reference` is optional (absent or `null`). `to` and `message` must be non-empty strings, otherwise `400 {"error_code": "INVALID_REQUEST"}`.
 - In `delay` mode the message is accepted (and listed by `GET /sms/messages`) before the wait.
 - `POST /_control/reset` also clears the accepted messages. `GET /sms/messages` is never delayed and is not written to the request log.
+
+### 12.6 Team decisions closed on 2026-12-17
+
+- TopUpNet callback endpoint: `POST /callbacks/topupnet` (Biller Integration owns the route; Payment ignores and logs duplicate callbacks).
+- Hard case 5 expects **4** SMS requests in `/_control/requests`: the first attempt plus 3 retries (fixed in `tests/hard_cases/test_hc5_sms_down.py`).
