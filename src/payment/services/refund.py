@@ -4,6 +4,10 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.clock import Clock
+from src.shared.audit import AuditLogService
+from src.shared.events import EventPublisher
+
 from ..schema import (
     PaymentResponse,
     RefundCreateRequest,
@@ -18,6 +22,8 @@ async def request_refund(
     token: str,
     payment_id: UUID,
     data: RefundCreateRequest,
+    *,
+    audit_log: AuditLogService | None = None,
 ) -> RefundRequestResponse:
     raise NotImplementedError
 
@@ -35,6 +41,10 @@ async def approve_refund(
     token: str,
     refund_id: UUID,
     data: RefundDecisionRequest,
+    *,
+    publisher: EventPublisher,
+    clock: Clock | None = None,
+    audit_log: AuditLogService | None = None,
 ) -> RefundRequestResponse:
     raise NotImplementedError
 
@@ -44,6 +54,10 @@ async def reject_refund(
     token: str,
     refund_id: UUID,
     data: RefundDecisionRequest,
+    *,
+    publisher: EventPublisher,
+    clock: Clock | None = None,
+    audit_log: AuditLogService | None = None,
 ) -> RefundRequestResponse:
     raise NotImplementedError
 
@@ -51,6 +65,10 @@ async def reject_refund(
 async def release_failed_payment(
     db: AsyncSession,
     payment_id: UUID,
+    *,
+    publisher: EventPublisher,
+    clock: Clock | None = None,
+    audit_log: AuditLogService | None = None,
 ) -> PaymentResponse:
     raise NotImplementedError
 
