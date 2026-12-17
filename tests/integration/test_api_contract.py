@@ -14,10 +14,7 @@ def test_openapi_documents_at_least_20_endpoints():
 
 
 @pytest.mark.asyncio
-async def test_migrations_create_at_least_10_tables(db_engine):
-    def table_names(connection):
-        return inspect(connection).get_table_names()
+def test_migrations_create_at_least_10_tables(db_engine):
+    tables = inspect(db_engine).get_table_names()
 
-    async with db_engine.connect() as connection:
-        tables = await connection.run_sync(table_names)
     assert len(tables) >= 10, f"only {len(tables)} tables"
