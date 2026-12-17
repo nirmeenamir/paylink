@@ -10,6 +10,18 @@ services:
       timeout: 5s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-paylink}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-paylink}
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
   db-test:
     image: postgres:16-alpine
     profiles: ["test"]
@@ -41,6 +53,8 @@ services:
   app:
     build: .
     env_file: .env
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-paylink}:${RABBITMQ_DEFAULT_PASS:-paylink}@rabbitmq:5672/
     ports:
       - "8000:8000"
     depends_on:
@@ -51,6 +65,43 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  notifications-worker:
+    build: .
+    command: ["python", "-m", "src.workers.notifications"]
+    env_file: .env
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-paylink}:${RABBITMQ_DEFAULT_PASS:-paylink}@rabbitmq:5672/
+      SMS_BASE_URL: http://sms-mock:9004
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      sms-mock:
+        condition: service_healthy
+
+  reconciliation-worker:
+    build: .
+    command: ["python", "-m", "src.workers.reconciliation"]
+    env_file: .env
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-paylink}:${RABBITMQ_DEFAULT_PASS:-paylink}@rabbitmq:5672/
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      electroco-mock:
+        condition: service_healthy
+      aquaco-mock:
+        condition: service_healthy
+      topupnet-mock:
+        condition: service_healthy
 
   electroco-mock:
     build:

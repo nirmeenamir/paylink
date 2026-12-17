@@ -236,6 +236,53 @@ def test_unknown_not_listed_is_failed_and_reported() -> None:
     asyncio.run(scenario())
 
 
+def test_unknown_not_listed_when_automatic_failure_is_unavailable() -> None:
+    async def scenario() -> None:
+        listed = _snapshot()
+        unknown = _snapshot(
+            state=STATE_UNKNOWN,
+            reference="PL-20261210-000124",
+            transaction_id="EC-TX-UNKNOWN",
+        )
+        completed = _snapshot(
+            reference="PL-20261210-000125",
+            transaction_id="EC-TX-000003",
+        )
+        directory = InMemoryPaymentDirectory([listed, unknown, completed])
+
+        class UnsupportedFailureResolver(RecordingResolver):
+            async def fail_unknown(self, payment_id: UUID, reason: str) -> None:
+                self.fail_calls.append((payment_id, reason))
+                raise NotImplementedError("safe failure transition unavailable")
+
+        resolver = UnsupportedFailureResolver()
+        repository = InMemoryReconciliationRepository()
+        service = ReconciliationService(directory, resolver, repository)
+
+        report = await service.run(BILLER_CODE, DAY, _csv_rows(_line()))
+
+        unknown_difference = next(
+            difference
+            for difference in report.differences
+            if difference.difference_type == UNKNOWN_NOT_SETTLED
+        )
+        assert "manual review: automatic fail is not available" in unknown_difference.details
+        assert unknown_difference.payment_id == unknown.payment_id
+        assert any(
+            difference.difference_type == MISSING_IN_SETTLEMENT
+            and difference.payment_id == completed.payment_id
+            for difference in report.differences
+        )
+        assert report.matched_count == 1
+        assert unknown.state == STATE_UNKNOWN
+        assert resolver.fail_calls == [
+            (unknown.payment_id, "not listed in the settlement file")
+        ]
+        assert repository.reports == [report]
+
+    asyncio.run(scenario())
+
+
 def test_completed_payment_not_listed_is_reported() -> None:
     async def scenario() -> None:
         payment = _snapshot()
