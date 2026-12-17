@@ -84,7 +84,7 @@ def auth_header(token: str) -> dict[str, str]:
 
 def test_block_requires_authentication(client, block_calls):
     response = client.post(
-        f"/user/{uuid4()}/block",
+        f"/api/user/{uuid4()}/block",
         json={"reason": "Suspicious activity"},
     )
 
@@ -94,7 +94,7 @@ def test_block_requires_authentication(client, block_calls):
 
 def test_block_rejects_invalid_token(client, block_calls):
     response = client.post(
-        f"/user/{uuid4()}/block",
+        f"/api/user/{uuid4()}/block",
         headers=auth_header("invalid-token"),
         json={"reason": "Suspicious activity"},
     )
@@ -107,7 +107,7 @@ def test_block_rejects_non_admin(client, block_calls):
     token = create_token(uuid4(), UserRole.CUSTOMER)
 
     response = client.post(
-        f"/user/{uuid4()}/block",
+        f"/api/user/{uuid4()}/block",
         headers=auth_header(token),
         json={"reason": "Suspicious activity"},
     )
@@ -123,7 +123,7 @@ def test_block_permanent_resolves_actor_from_admin_token(
     user_id = uuid4()
 
     response = client.post(
-        f"/user/{user_id}/block",
+        f"/api/user/{user_id}/block",
         headers=auth_header(create_token(admin_id, UserRole.ADMIN)),
         json={"reason": "Suspicious activity"},
     )
@@ -148,7 +148,7 @@ def test_block_temporary_ignores_actor_id_from_body(
     user_id = uuid4()
 
     response = client.post(
-        f"/user/{user_id}/block",
+        f"/api/user/{user_id}/block",
         headers=auth_header(create_token(admin_id, UserRole.ADMIN)),
         json={
             "reason": "Velocity exceeded",
@@ -174,7 +174,7 @@ def test_block_rejects_non_positive_duration(
     client, block_calls, fake_session, duration_minutes
 ):
     response = client.post(
-        f"/user/{uuid4()}/block",
+        f"/api/user/{uuid4()}/block",
         headers=auth_header(create_token(uuid4(), UserRole.ADMIN)),
         json={
             "reason": "Suspicious activity",
@@ -192,7 +192,7 @@ def test_block_rejects_invalid_reason(
     client, block_calls, fake_session, reason
 ):
     response = client.post(
-        f"/user/{uuid4()}/block",
+        f"/api/user/{uuid4()}/block",
         headers=auth_header(create_token(uuid4(), UserRole.ADMIN)),
         json={"reason": reason},
     )

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import JSON, DateTime, Enum, ForeignKey, String, Uuid, func, text
@@ -13,19 +12,9 @@ from src.core.clock import SystemClock
 from src.core.database import Base
 from src.shared.money import Money, MoneyType
 
+from .domain.enums import PaymentStatus
+
 _clock = SystemClock()
-
-
-class PaymentStatus(StrEnum):
-    INITIATED = "INITIATED"
-    FUNDS_HELD = "FUNDS_HELD"
-    SENT_TO_BILLER = "SENT_TO_BILLER"
-    COMPLETED = "COMPLETED"
-    FAILED = "FAILED"
-    UNKNOWN = "UNKNOWN"
-    REJECTED = "REJECTED"
-    REFUNDED = "REFUNDED"
-
 
 _payment_status = Enum(PaymentStatus, name="payment_status")
 
