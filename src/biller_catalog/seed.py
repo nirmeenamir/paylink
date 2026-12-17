@@ -8,10 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.biller_catalog.domain.catalog import Biller, BillerService, ServiceField
 from src.biller_catalog.models import BillerModel, BillerServiceModel, ServiceFieldModel
-from src.shared.money import Money
+from src.core.config import get_business_config
 
-_MIN = Money("5.00")
-_MAX = Money("10000.00")
+_LIMITS = get_business_config().limits
+_MIN = _LIMITS.min_payment
+_MAX = _LIMITS.max_payment
 
 SEED_BILLERS: tuple[tuple[Biller, BillerService, tuple[ServiceField, ...]], ...] = (
     (
