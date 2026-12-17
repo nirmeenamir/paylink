@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.shared.money import Money
 
-from .models import Payment, PaymentStatus
+from ..models import Payment, PaymentStatus
 
 _PAID_STATES = (
     PaymentStatus.FUNDS_HELD,
