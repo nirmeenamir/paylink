@@ -20,6 +20,7 @@ Rules for the team:
 | 8 | Fees/Fraud public interfaces and real wiring (builders, payment-history adapter) | Habiba | `eef8a27` | `0dd0499` | `40f8431` |
 | 9 | NFR-7 configurability: the promotion fee comes from configuration | Habiba | `577f2cd` | `7754c3b` | `6bbb636` |
 | 10 | Biller adapter factory (HC8) | Sama | `332c2ff` | `eac2b1b` | `e8476e6` |
+| 11 | Seed basic and verified limit_configs rows | Habiba | `6f744c0` | `285e5f5` | `3d87847` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -256,3 +257,24 @@ ERROR tests/unit/test_biller_factory.py
 **Green** (`eac2b1b`): the simplest factory: a registry of builders by biller code, the default builders for ElectroCo, AquaCo and TopUpNet, `BillerNotSupportedError` and the `BillerAdapterProvider` port. Result: `14 passed`.
 
 **Refactor** (`e8476e6`): behaviour unchanged, tests still `14 passed`. Each live adapter is built in its own small function and listed in one table (`_LIVE_BILLERS`), so a new live biller is one function and one row.
+
+## 11. Seed the basic and verified limit_configs rows
+
+- Requirements: FR-24 (US-24 AC1: the admin can change the daily limit for basic and verified accounts; the rows must exist first), FR-16 and FR-18 (limits read by Fees and Fraud); brief section 2.6 (5,000 EGP for basic, 30,000 EGP for verified, 5 EGP minimum and 10,000 EGP maximum single payment); ADR-003 (Fees owns `limit_configs`).
+- Tests: `tests/unit/test_seed_limit_configs_migration.py` (3 tests).
+- Code: `alembic/versions/20261217_1600_7c2e4f9a1b3d_seed_limit_configs.py`.
+
+**Red** (`6f744c0`): the migration test was added before the migration existed. Running `pytest tests/unit/test_seed_limit_configs_migration.py -q` fails because there is no `*_seed_limit_configs.py` migration:
+
+```
+AssertionError: expected one migration file named *_seed_limit_configs.py
+assert 0 == 1
+3 failed
+```
+
+**Green** (`285e5f5`): the data migration inserts the two rows (`basic`: 5000/5/10000 and `verified`: 30000/5/10000) and its downgrade removes them. Result: `3 passed`.
+
+**Refactor** (`3d87847`): behaviour unchanged, tests still `3 passed`.
+- The two rows moved into `_SEEDED_LIMITS` and the table definition moved into `_limit_configs_table()`, shared by `upgrade` and `downgrade`; the downgrade now deletes the seeded ids instead of matching on `verification_level`.
+
+Full unit suite: `963 passed`; `ruff check .` clean.
