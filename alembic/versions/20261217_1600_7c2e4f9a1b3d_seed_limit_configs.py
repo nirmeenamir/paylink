@@ -1,7 +1,7 @@
 """seed limit_configs with the basic and verified limits
 
 Revision ID: 7c2e4f9a1b3d
-Revises: a1b2c3d4e5f6
+Revises: a7c43e91bd62
 Create Date: 2026-12-17 16:00:00.000000
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 
 revision: str = '7c2e4f9a1b3d'
-down_revision: str | None = 'a1b2c3d4e5f6'
+down_revision: str | None = 'a7c43e91bd62'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
