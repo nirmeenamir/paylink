@@ -21,6 +21,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from alembic.config import Config
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import (
@@ -32,7 +33,6 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import Session
 
 from alembic import command
-from alembic.config import Config
 from src.identity.models import User, UserRole, VerificationLevel
 from src.identity.security import hash_password
 from src.shared.errors import BadRequestError
