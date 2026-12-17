@@ -1,17 +1,10 @@
-"""API / database contract checks from section 3 of the brief.
-
-These need the real app, so they skip until the app exists.
-"""
+"""API / database contract checks from section 3 of the brief."""
 
 import pytest
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.xfail(
-    reason="app has only /health so far; must reach 20 endpoints by the final phase",
-    strict=False,
-)
 def test_openapi_documents_at_least_20_endpoints():
     app_module = pytest.importorskip("src.main", reason="FastAPI app not ready yet")
     paths = app_module.app.openapi()["paths"]
