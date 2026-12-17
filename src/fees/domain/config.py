@@ -58,8 +58,10 @@ class FeeRuleConfig:
     promo_start: date | None = None
     promo_end: date | None = None
 
-    def to_rule(self) -> FeeRule:
-        return FeeRule(self._strategy(), self.promo_start, self.promo_end)
+    def to_rule(self, promotion_fee: Money | None = None) -> FeeRule:
+        return FeeRule(
+            self._strategy(), self.promo_start, self.promo_end, promotion_fee=promotion_fee
+        )
 
     def _strategy(self) -> FeeStrategy:
         if self.fee_type == "fixed":
