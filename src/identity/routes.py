@@ -25,8 +25,8 @@ from .service import (
     verify_user as verify_user_service,
 )
 
-auth_router = APIRouter(prefix="/auth", tags=["auth"])
-user_router = APIRouter(prefix="/user", tags=["user"])
+auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
+user_router = APIRouter(prefix="/api/user", tags=["user"])
 
 
 @auth_router.post("/register")
