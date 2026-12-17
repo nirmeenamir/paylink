@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
@@ -221,6 +222,22 @@ async def test_notification_repository_ignores_duplicate_event_channel(
         await session.commit()
 
 
+async def _get_dead_letter_message(dead_letter_queue):
+    deadline = time.monotonic() + 5
+    last_empty = None
+    while True:
+        try:
+            return await dead_letter_queue.get(timeout=1, fail=True)
+        except aio_pika.exceptions.QueueEmpty as exc:
+            last_empty = exc
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError(
+                    "message was not dead-lettered within 5 s"
+                ) from last_empty
+            await asyncio.sleep(min(0.15, remaining))
+
+
 async def test_malformed_message_is_dead_lettered_without_redelivery(
     rabbit_connection,
 ) -> None:
@@ -260,7 +277,7 @@ async def test_malformed_message_is_dead_lettered_without_redelivery(
             deserialize_event(body)
 
         await handle_delivery(message, handler)
-        dead_lettered = await dead_letter_queue.get(timeout=5, fail=True)
+        dead_lettered = await _get_dead_letter_message(dead_letter_queue)
         assert dead_lettered.body == b"{malformed"
         assert dead_lettered.redelivered is False
         await dead_lettered.ack()
