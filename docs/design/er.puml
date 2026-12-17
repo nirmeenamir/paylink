@@ -173,9 +173,13 @@ end note
 entity "settlement_records" as settlement_records {
   * id : uuid <<PK>>
   --
-  * biller_id : uuid <<FK>>
+  * report_id : uuid <<FK>>
+  * biller_code : varchar(32)
   * biller_transaction_id : varchar(128)
+  * reference : varchar(64)
   * amount : decimal(18,2)
+  * status : varchar(16)
+  * paid_at : timestamptz
   * settlement_date : date
 }
 
@@ -183,15 +187,17 @@ entity "reconciliation_reports" as reconciliation_reports {
   * id : uuid <<PK>>
   --
   * report_date : date
+  * biller_code : varchar(32)
   * matched_count : int = 0
   * difference_count : int = 0
+  * created_at : timestamptz = now()
 }
 
 entity "reconciliation_differences" as reconciliation_differences {
   * id : uuid <<PK>>
   --
   * report_id : uuid <<FK>>
-    payment_id : uuid <<FK>>
+    payment_id : uuid
     biller_transaction_id : varchar(128)
   * difference_type : varchar(64)
     details : text
@@ -233,9 +239,8 @@ users ||--o{ notifications
 users ||--o{ commissions
 users ||--o{ audit_logs
 
-billers ||--o{ settlement_records
+reconciliation_reports ||--o{ settlement_records
 reconciliation_reports ||--o{ reconciliation_differences
-payments ||--o{ reconciliation_differences
 
 ' ===================== Notes =====================
 
@@ -281,8 +286,7 @@ end note
 note as NULLABLE_FKS
   System-related nullable FKs are modelled as 1 -> 0..*
   per the dictionary:
-  ledger_entries.payment_id, audit_logs.actor_id,
-  reconciliation_differences.payment_id.
+  ledger_entries.payment_id, audit_logs.actor_id.
   Business-optional ends keep their dictionary multiplicity:
   users |o--o{ payments (agent), payments ||--o| commissions.
 end note
