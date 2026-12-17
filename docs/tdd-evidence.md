@@ -21,6 +21,9 @@ Rules for the team:
 | 9 | NFR-7 configurability: the promotion fee comes from configuration | Habiba | `577f2cd` | `7754c3b` | `6bbb636` |
 | 10 | Biller adapter factory (HC8) | Sama | `332c2ff` | `eac2b1b` | `e8476e6` |
 | 11 | Seed basic and verified limit_configs rows | Habiba | `6f744c0` | `285e5f5` | `3d87847` |
+| 12 | FeeService (fee, quote, commission, limits) | Habiba | `e40f493` | `07447b1` | `736facc` |
+| 13 | Fee tables, SQL repositories, level names and migration | Habiba | `3f7fdb5` | `969305e` | `b09740f` |
+| 14 | Fraud identity accounts adapter | Habiba | `dfd2a1c` | `29d12c3` | `f72e098` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -278,3 +281,63 @@ assert 0 == 1
 - The two rows moved into `_SEEDED_LIMITS` and the table definition moved into `_limit_configs_table()`, shared by `upgrade` and `downgrade`; the downgrade now deletes the seeded ids instead of matching on `verification_level`.
 
 Full unit suite: `963 passed`; `ruff check .` clean.
+
+
+## 12. FeeService: fees, quotes, commission and limits
+
+- Requirements: FR-16 (fee calculation and promotion), FR-8 (quote: amount, fee and total), FR-17 (commission calculation), FR-18 (limits read by Fraud); brief section 2.6.
+- Tests: `tests/unit/fees/test_fee_service.py` (17 tests) and the in-memory repositories and fakes in `tests/fakes/`.
+- Code: `src/fees/domain/service.py` (`FeeService`, `FeeQuote`), later `src/fees/domain/lookup.py`.
+
+**Red** (`e40f493`): the test file was added with no implementation. Running `pytest tests/unit/fees/test_fee_service.py -q` fails at collection:
+
+```
+ModuleNotFoundError: No module named 'src.fees.domain.service'
+ERROR tests/unit/fees/test_fee_service.py
+1 error
+```
+
+**Green** (`07447b1`): `FeeService.calculate_fee`, `quote`, `calculate_commission`, `limits_for` and `daily_limit_for`, raising `NotFoundError` for an unknown service or level. Result: `17 passed`.
+
+**Refactor** (`736facc`): behaviour unchanged, tests still `17 passed`.
+- The repeated "find the stored setting or raise `NotFoundError`" lookups moved into `require_fee_rule` and `require_limits` in `src/fees/domain/lookup.py`, shared by `FeeService` and `FeeAdminService`.
+
+## 13. Fee tables, SQL repositories, level names and migration
+
+- Requirements: FR-16, FR-17 and FR-24 (rules and limits stored in the database); ADR-003 (Fees owns `fee_rules` and `limit_configs`); ER diagram tables `fee_rules` and `limit_configs`.
+- Tests: `tests/unit/fees/conftest.py`, `tests/unit/fees/test_fee_models.py`, `tests/unit/fees/test_fee_repositories.py`, `tests/unit/fees/test_limit_level_names.py`, `tests/unit/test_fees_migration.py` (39 tests).
+- Code: `src/fees/models.py` (`FeeRuleModel`, `LimitConfigModel`), `src/fees/repository.py` (`SqlFeeRuleRepository`, `SqlLimitConfigRepository`), `alembic/versions/20261215_2135_c15401fc50c9_add_fee_tables.py`, and the level-name normalization in `src/fees/domain/lookup.py` and `src/fees/domain/admin.py`.
+
+**Red** (`3f7fdb5`): the tests were added before the tables, repositories and migration. Running the four test files fails at collection:
+
+```
+ModuleNotFoundError: No module named 'src.fees.models'
+ERROR tests/unit/fees/test_fee_models.py
+ERROR tests/unit/fees/test_fee_repositories.py
+ERROR tests/unit/test_fees_migration.py
+3 errors
+```
+
+**Green** (`969305e`): the two tables, their SQL repositories, the migration and case-insensitive level lookups. Result: `39 passed`.
+
+**Refactor** (`b09740f`): behaviour unchanged, tests still `39 passed`.
+- The repeated save-or-update code in `SqlFeeRuleRepository` and `SqlLimitConfigRepository` moved into `_upsert` in `src/fees/repository.py`.
+
+## 14. Fraud identity accounts adapter
+
+- Requirements: FR-19 and FR-21 (blocked accounts and the temporary block after too many payments); ADR-003 (Fraud owns no tables; it reads account state through Identity's public interface).
+- Tests: `tests/unit/fraud/conftest.py`, `tests/unit/fraud/test_identity_account_directory.py` (12 tests).
+- Code: `src/fraud/adapters/identity.py` (`IdentityAccountDirectory`).
+
+**Red** (`dfd2a1c`): the tests were added with no adapter. Running `pytest tests/unit/fraud/test_identity_account_directory.py -q` fails at collection:
+
+```
+ModuleNotFoundError: No module named 'src.fraud.adapters'
+ERROR tests/unit/fraud/test_identity_account_directory.py
+1 error
+```
+
+**Green** (`29d12c3`): `IdentityAccountDirectory` implements the `AccountDirectory` port: `is_blocked` delegates to `identity.is_blocked` at the requested moment; `block_temporarily` ignores an already-over block, shortens the reason to 255 characters, calls `identity.block_user` with no actor, and keeps an existing block on `ConflictError`. Result: `12 passed`.
+
+**Refactor** (`f72e098`): behaviour unchanged, tests still `12 passed`.
+- User-id parsing moved into `_as_uuid`, shared by both methods, with a clear error for a non-UUID id.
