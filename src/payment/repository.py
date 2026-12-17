@@ -33,29 +33,35 @@ def _as_utc(moment: datetime) -> datetime:
 
 
 async def create_payment(db: AsyncSession, payment: Payment) -> Payment:
-    raise NotImplementedError
+    db.add(payment)
+    await db.flush()
+    return payment
 
 
 async def get_payment_by_id(
     db: AsyncSession, payment_id: UUID
 ) -> Payment | None:
-    raise NotImplementedError
+    return await db.scalar(select(Payment).where(Payment.id == payment_id))
 
 
 async def get_payment_by_reference(
     db: AsyncSession, reference: str
 ) -> Payment | None:
-    raise NotImplementedError
+    return await db.scalar(select(Payment).where(Payment.reference == reference))
 
 
 async def get_payment_for_update(
     db: AsyncSession, payment_id: UUID
 ) -> Payment | None:
-    raise NotImplementedError
+    return await db.scalar(
+        select(Payment).where(Payment.id == payment_id).with_for_update()
+    )
 
 
 async def save_payment(db: AsyncSession, payment: Payment) -> Payment:
-    raise NotImplementedError
+    db.add(payment)
+    await db.flush()
+    return payment
 
 
 async def total_paid_on(
@@ -92,31 +98,51 @@ async def count_since(
 async def add_status_history(
     db: AsyncSession, history: PaymentStatusHistory
 ) -> PaymentStatusHistory:
-    raise NotImplementedError
+    db.add(history)
+    await db.flush()
+    return history
 
 
 async def get_status_history(
     db: AsyncSession, payment_id: UUID
 ) -> list[PaymentStatusHistory]:
-    raise NotImplementedError
+    result = await db.scalars(
+        select(PaymentStatusHistory)
+        .where(PaymentStatusHistory.payment_id == payment_id)
+        .order_by(
+            PaymentStatusHistory.created_at.asc(),
+            PaymentStatusHistory.id.asc(),
+        )
+    )
+    return list(result.all())
 
 
 async def get_idempotency_record_by_key(
     db: AsyncSession, idempotency_key: str
 ) -> IdempotencyRecord | None:
-    raise NotImplementedError
+    return await db.scalar(
+        select(IdempotencyRecord).where(
+            IdempotencyRecord.idempotency_key == idempotency_key
+        )
+    )
 
 
 async def get_idempotency_record_by_payment_id(
     db: AsyncSession, payment_id: UUID
 ) -> IdempotencyRecord | None:
-    raise NotImplementedError
+    return await db.scalar(
+        select(IdempotencyRecord).where(
+            IdempotencyRecord.payment_id == payment_id
+        )
+    )
 
 
 async def create_idempotency_record(
     db: AsyncSession, record: IdempotencyRecord
 ) -> IdempotencyRecord:
-    raise NotImplementedError
+    db.add(record)
+    await db.flush()
+    return record
 
 
 async def update_idempotency_record(
@@ -124,7 +150,10 @@ async def update_idempotency_record(
     record: IdempotencyRecord,
     response_snapshot: dict[str, Any],
 ) -> IdempotencyRecord:
-    raise NotImplementedError
+    record.response_snapshot = response_snapshot
+    db.add(record)
+    await db.flush()
+    return record
 
 
 __all__ = [
