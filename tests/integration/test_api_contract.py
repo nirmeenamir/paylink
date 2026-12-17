@@ -1,6 +1,7 @@
 """API / database contract checks from section 3 of the brief."""
 
 import pytest
+from sqlalchemy import inspect
 
 pytestmark = pytest.mark.integration
 
@@ -12,11 +13,11 @@ def test_openapi_documents_at_least_20_endpoints():
     assert endpoints >= 20, f"only {endpoints} endpoints documented"
 
 
-def test_migrations_create_at_least_10_tables(db_engine):
-    # TODO: run Alembic upgrade head on an EMPTY database first (see conftest).
-    from sqlalchemy import inspect
+@pytest.mark.asyncio
+async def test_migrations_create_at_least_10_tables(db_engine):
+    def table_names(connection):
+        return inspect(connection).get_table_names()
 
-    tables = inspect(db_engine).get_table_names()
-    if not tables:
-        pytest.skip("migrations not wired into db_engine yet")
+    async with db_engine.connect() as connection:
+        tables = await connection.run_sync(table_names)
     assert len(tables) >= 10, f"only {len(tables)} tables"

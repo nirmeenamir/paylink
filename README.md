@@ -25,6 +25,19 @@ pip install -r requirements.txt
 pytest
 ```
 
+Integration tests use an isolated, memory-backed PostgreSQL database. Start it
+with the `test` profile:
+
+```bash
+docker compose --profile test up -d --wait db-test
+pytest tests/integration
+docker compose rm -sf db-test
+```
+
+The default test database is
+`postgresql+psycopg://paylink:paylink@localhost:5433/paylink_test`. Override it
+with `TEST_DATABASE_URL` if needed.
+
 ## Project layout
 
 | Path | Content |
