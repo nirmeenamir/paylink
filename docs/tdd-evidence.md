@@ -19,6 +19,7 @@ Rules for the team:
 | 7 | Fees admin routes (limits, fee rules, promotions) | Habiba | `4c60796` | `df17c60` | `b587d73` |
 | 8 | Fees/Fraud public interfaces and real wiring (builders, payment-history adapter) | Habiba | `eef8a27` | `0dd0499` | `40f8431` |
 | 9 | NFR-7 configurability: the promotion fee comes from configuration | Habiba | `577f2cd` | `7754c3b` | `6bbb636` |
+| 10 | Biller adapter factory (HC8) | Sama | `332c2ff` | `eac2b1b` | `e8476e6` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -233,3 +234,25 @@ tests/unit/fees/test_nfr7_configurability.py::test_changing_the_promotion_fee_co
 - The repeated `Money.zero() if value is None else value` moved into `validation.zero_or`.
 
 Full unit suite: `960 passed`; coverage of `src/*/domain` 95.95% (gate 70%); `ruff check .` clean.
+
+
+
+
+## 10. Biller adapter factory (HC8)
+
+- Requirements: FR-15 (more than one biller), hard case 8 (a new biller changes only the integration and configuration); ADR-001.
+- Tests: `tests/unit/test_biller_factory.py` (14 tests).
+- Code: `src/biller_integration/factory.py`, and `BillerAdapterProvider` in `src/payment/ports/biller.py`.
+
+**Red** (`332c2ff`): the test file was added with no implementation.
+Running `pytest tests/unit/test_biller_factory.py -q` fails at collection:
+
+```
+ModuleNotFoundError: No module named 'src.biller_integration.factory'
+ERROR tests/unit/test_biller_factory.py
+1 error
+```
+
+**Green** (`eac2b1b`): the simplest factory: a registry of builders by biller code, the default builders for ElectroCo, AquaCo and TopUpNet, `BillerNotSupportedError` and the `BillerAdapterProvider` port. Result: `14 passed`.
+
+**Refactor** (`e8476e6`): behaviour unchanged, tests still `14 passed`. Each live adapter is built in its own small function and listed in one table (`_LIVE_BILLERS`), so a new live biller is one function and one row.
