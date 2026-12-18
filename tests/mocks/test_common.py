@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+import mocks.common.money as money
 from mocks.common.clock import iso_utc, parse_iso_utc, utc_now
 from mocks.common.money import format_pounds, parse_pounds
 from mocks.common.settlement import HEADER, build_settlement_csv
@@ -278,6 +279,40 @@ def test_parse_pounds_accepts_decimal_string() -> None:
 
 def test_format_pounds_uses_two_decimal_places() -> None:
     assert format_pounds(Decimal("350")) == "350.00"
+
+
+@pytest.mark.parametrize(
+    ("piasters", "expected"),
+    [
+        (35000, Decimal("350.00")),
+        (1, Decimal("0.01")),
+        (35001, Decimal("350.01")),
+    ],
+)
+def test_piasters_convert_to_exact_decimal_pounds(
+    piasters: int,
+    expected: Decimal,
+) -> None:
+    converter = getattr(money, "piasters_to_pounds", None)
+    assert callable(converter)
+    assert converter(piasters) == expected
+
+
+@pytest.mark.parametrize(
+    ("pounds", "expected"),
+    [
+        (Decimal("350.00"), 35000),
+        (Decimal("0.01"), 1),
+        (Decimal("350.01"), 35001),
+    ],
+)
+def test_exact_decimal_pounds_convert_to_piasters(
+    pounds: Decimal,
+    expected: int,
+) -> None:
+    converter = getattr(money, "pounds_to_piasters", None)
+    assert callable(converter)
+    assert converter(pounds) == expected
 
 
 def test_iso_utc_parsing_and_formatting() -> None:
