@@ -1,0 +1,133 @@
+name: Manual load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Load scenario (payments is unavailable until PAYMENT_FLOW_READY=yes)
+        type: choice
+        options:
+          - mocks
+          - events
+        default: mocks
+        required: true
+      duration_seconds:
+        description: Measured window duration after the ramp
+        type: number
+        default: 60
+        required: true
+      rate:
+        description: Requests per second (at least 100)
+        type: number
+        default: 100
+        required: true
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare environment
+        run: cp .env.example .env
+      - name: Start Compose and wait for health
+        env:
+          AQUACO_FAST: "true"
+        run: |
+          docker compose up -d --build
+          for service in db rabbitmq app electroco-mock aquaco-mock topupnet-mock sms-mock; do
+            container="$(docker compose ps -q "$service")"
+            for attempt in $(seq 1 90); do
+              status="$(docker inspect -f '{{.State.Health.Status}}' "$container" 2>/dev/null || true)"
+              if [ "$status" = "healthy" ]; then
+                break
+              fi
+              sleep 2
+            done
+            if [ "$status" != "healthy" ]; then
+              docker compose ps -a
+              docker compose logs --no-color "$service"
+              exit 1
+            fi
+          done
+          for service in notifications-worker reconciliation-worker; do
+            container="$(docker compose ps -q "$service")"
+            for attempt in $(seq 1 30); do
+              running="$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true)"
+              if [ "$running" = "true" ]; then
+                break
+              fi
+              sleep 2
+            done
+            if [ "$running" != "true" ]; then
+              docker compose ps -a
+              docker compose logs --no-color "$service"
+              exit 1
+            fi
+          done
+      - name: Run Locust
+        env:
+          SCENARIO: ${{ inputs.scenario }}
+          DURATION_SECONDS: ${{ inputs.duration_seconds }}
+          TARGET_RATE: ${{ inputs.rate }}
+        run: |
+          if ! [[ "$DURATION_SECONDS" =~ ^[0-9]+$ ]] || [ "$DURATION_SECONDS" -lt 1 ]; then
+            echo "duration_seconds must be a positive integer"
+            exit 1
+          fi
+          if ! [[ "$TARGET_RATE" =~ ^[0-9]+$ ]] || [ "$TARGET_RATE" -lt 100 ]; then
+            echo "rate must be an integer of at least 100"
+            exit 1
+          fi
+          users="$TARGET_RATE"
+          spawn_rate=$(((users + 9) / 10))
+          run_seconds=$((DURATION_SECONDS + 10))
+          mkdir -p docs/nfr/evidence
+          docker run --rm --network paylink_default \
+            -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
+            -e PYTHONPATH=/workspace \
+            -e EVIDENCE_DIR=/workspace/docs/nfr/evidence \
+            -e SCENARIO="$SCENARIO" \
+            -e TARGET_RATE="$TARGET_RATE" \
+            -e DURATION_SECONDS="$DURATION_SECONDS" \
+            -e RABBITMQ_URL="amqp://paylink:paylink@rabbitmq:5672/" \
+            --entrypoint /bin/sh locustio/locust:2.48.0 \
+            -c "python -m pip install -r /workspace/requirements.txt && locust -f /workspace/tests/load/locustfile.py --headless --users $users --spawn-rate $spawn_rate --run-time ${run_seconds}s --csv /workspace/docs/nfr/evidence/$SCENARIO --csv-full-history"
+      - name: Wait for notification queue drain
+        if: ${{ inputs.scenario == 'events' }}
+        run: |
+          start="$(date +%s)"
+          drained=false
+          for attempt in $(seq 1 120); do
+            output="$(docker compose exec -T rabbitmq rabbitmqctl list_queues name messages)"
+            messages="$(printf '%s\n' "$output" | awk '$1 == "notifications.payment_events" { print $2 }')"
+            if [ "$messages" = "0" ]; then
+              drained=true
+              break
+            fi
+            sleep 1
+          done
+          end="$(date +%s)"
+          if [ "$drained" != true ]; then
+            echo "Notification queue did not drain within the polling window"
+            exit 1
+          fi
+          echo "notifications.payment_events drain seconds: $((end - start))"
+      - name: Print load summary
+        if: always()
+        run: |
+          for file in docs/nfr/evidence/*summary.csv docs/nfr/evidence/*_stats.csv; do
+            if [ -f "$file" ]; then
+              echo "--- $file"
+              cat "$file"
+            fi
+          done
+      - name: Upload load CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paylink-load-csv
+          path: docs/nfr/evidence/*.csv
+          if-no-files-found: warn
+      - name: Stop Compose
+        if: always()
+        run: docker compose down -v

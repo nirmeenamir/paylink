@@ -30,8 +30,8 @@ jobs:
       - name: Lint
         run: ruff check .
       - name: Unit tests with coverage
-        # Coverage gate is off until the first Fees merge: --cov-fail-under=0 overrides fail_under = 70 in .coveragerc.
-        run: pytest -m "not integration and not load" --cov --cov-config=.coveragerc --cov-report=term --cov-report=xml --cov-fail-under=0
+        # Coverage gate is 70% for domain code, matching .coveragerc.
+        run: pytest -m "not integration and not load" --cov --cov-config=.coveragerc --cov-report=term --cov-report=xml --cov-fail-under=70
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v4

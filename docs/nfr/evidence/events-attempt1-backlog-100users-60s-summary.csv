@@ -1,0 +1,2 @@
+scenario,target_rate,user_count,user_throughput_per_second,window_seconds,requests,achieved_requests_per_second,failures,failure_rate_percent,p50_ms,p95_ms,p99_ms
+events,100,100,1.00,60,5990,99.83,0,0.00,47.37,85.25,127.63

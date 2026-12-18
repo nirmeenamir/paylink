@@ -1,0 +1,4 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,ElectroCo payment,CatchResponseError('HTTP 0'),2,2026-12-18T10:39:10Z,2026-12-18T10:39:53Z
+POST,AquaCo payment,CatchResponseError('HTTP 0'),6,2026-12-18T10:39:11Z,2026-12-18T10:40:05Z
+POST,TopUpNet payment,CatchResponseError('HTTP 0'),9,2026-12-18T10:39:25Z,2026-12-18T10:40:05Z

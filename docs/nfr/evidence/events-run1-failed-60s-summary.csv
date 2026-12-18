@@ -1,0 +1,2 @@
+scenario,window_seconds,requests,achieved_requests_per_second,failures,failure_rate_percent,p50_ms,p95_ms,p99_ms
+events,60,3450,57.50,3450,100.00,3.72,20.27,51.81
