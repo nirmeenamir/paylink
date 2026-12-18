@@ -8,9 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.biller_catalog.models import BillerModel, BillerServiceModel
 from src.payment.models import Payment, PaymentStatus, PaymentStatusHistory
+from src.payment.ports.biller import BillerOutcome, BillerResult
+from src.payment.services.processing import apply_biller_result
 from src.reconciliation.domain import PaymentSnapshot
 from src.reconciliation.repository import SqlReconciliationRepository
 from src.reconciliation.service import ReconciliationService
+from src.shared.events import EventPublisher
 
 
 def _snapshot(payment: Payment, biller_code: str) -> PaymentSnapshot:
@@ -76,15 +79,15 @@ class SqlPaymentDirectory:
 
 
 class SqlPaymentResolver:
-    """Updates UNKNOWN rows directly until Payment service transitions exist.
+    """Resolve UNKNOWN outcomes through Payment when an event publisher is supplied."""
 
-    This bypasses src/payment's state machine because its transition functions
-    are currently stubs. Replace it with the Payment service call once that
-    implementation exists.
-    """
-
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        publisher: EventPublisher | None = None,
+    ) -> None:
         self._session = session
+        self._publisher = publisher
 
     async def confirm_unknown(
         self,
@@ -95,6 +98,18 @@ class SqlPaymentResolver:
             select(Payment).where(Payment.id == payment_id).with_for_update()
         )
         if payment is None or payment.state != PaymentStatus.UNKNOWN:
+            return
+
+        if self._publisher is not None:
+            await apply_biller_result(
+                self._session,
+                payment.reference,
+                BillerResult(
+                    outcome=BillerOutcome.CONFIRMED,
+                    biller_transaction_id=biller_transaction_id,
+                ),
+                publisher=self._publisher,
+            )
             return
 
         payment.state = PaymentStatus.COMPLETED
@@ -110,16 +125,34 @@ class SqlPaymentResolver:
         await self._session.flush()
 
     async def fail_unknown(self, payment_id: UUID, reason: str) -> None:
-        raise NotImplementedError(
-            "Cannot fail an UNKNOWN payment until Payment provides a safe "
-            "transition that releases held wallet funds."
+        if self._publisher is None:
+            raise NotImplementedError(
+                "Cannot fail an UNKNOWN payment without an event publisher; "
+                "the Payment service releases held wallet funds safely."
+            )
+        payment = await self._session.scalar(
+            select(Payment).where(Payment.id == payment_id)
+        )
+        if payment is None or payment.state != PaymentStatus.UNKNOWN:
+            return
+        await apply_biller_result(
+            self._session,
+            payment.reference,
+            BillerResult(
+                outcome=BillerOutcome.NOT_FOUND,
+                error_code=reason,
+            ),
+            publisher=self._publisher,
         )
 
 
-def build_reconciliation_service(session: AsyncSession) -> ReconciliationService:
+def build_reconciliation_service(
+    session: AsyncSession,
+    publisher: EventPublisher | None = None,
+) -> ReconciliationService:
     return ReconciliationService(
         directory=SqlPaymentDirectory(session),
-        resolver=SqlPaymentResolver(session),
+        resolver=SqlPaymentResolver(session, publisher=publisher),
         repository=SqlReconciliationRepository(session),
     )
 
