@@ -74,8 +74,7 @@ async def save_payment(db: AsyncSession, payment: Payment) -> Payment:
 async def total_paid_on(
     db: AsyncSession, user_id: UUID | str, day: date
 ) -> Money:
-    start = datetime.combine(day, time.min, tzinfo=UTC)
-    end = start + timedelta(days=1)
+    start, end = _day_bounds(day)
     total = await db.scalar(
         select(func.sum(Payment.amount)).where(
             Payment.customer_id == _as_uuid(user_id),
@@ -85,6 +84,44 @@ async def total_paid_on(
         )
     )
     return Money.zero() if total is None else Money(total)
+
+
+def _day_bounds(day: date) -> tuple[datetime, datetime]:
+    start = datetime.combine(day, time.min, tzinfo=UTC)
+    return start, start + timedelta(days=1)
+
+
+async def completed_payment_summaries_on(
+    db: AsyncSession, day: date
+) -> list[tuple[UUID, Money, Money]]:
+    start, end = _day_bounds(day)
+    result = await db.execute(
+        select(Payment.id, Payment.amount, Payment.fee_amount)
+        .where(
+            Payment.created_at >= start,
+            Payment.created_at < end,
+            Payment.state == PaymentStatus.COMPLETED,
+        )
+        .order_by(Payment.created_at.asc(), Payment.id.asc())
+    )
+    return [
+        (payment_id, Money(amount), Money(fee_amount))
+        for payment_id, amount, fee_amount in result.all()
+    ]
+
+
+async def failed_payment_service_ids_on(
+    db: AsyncSession, day: date
+) -> list[UUID]:
+    start, end = _day_bounds(day)
+    result = await db.scalars(
+        select(Payment.service_id).where(
+            Payment.created_at >= start,
+            Payment.created_at < end,
+            Payment.state.in_((PaymentStatus.FAILED, PaymentStatus.REFUNDED)),
+        )
+    )
+    return list(result.all())
 
 
 async def count_since(
@@ -237,6 +274,8 @@ __all__ = [
     "get_payment_for_update",
     "save_payment",
     "total_paid_on",
+    "completed_payment_summaries_on",
+    "failed_payment_service_ids_on",
     "count_since",
     "add_status_history",
     "get_status_history",

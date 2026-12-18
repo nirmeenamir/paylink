@@ -22,7 +22,7 @@ from .schema import (
     RefundRequestResponse,
     RefundRequestStatus,
 )
-from .services import initiation, processing, refund
+from .services import initiation, processing, refund, reporting
 
 payment_router = APIRouter(prefix="/api", tags=["payments"])
 
@@ -105,7 +105,7 @@ async def search_payment(
     token: CurrentUser,
     db: SessionDB,
 ) -> PaymentDetailResponse:
-    raise NotImplementedError
+    return await processing.search_payment(db, token, reference)
 
 
 @payment_router.get("/support/refunds")
@@ -157,7 +157,7 @@ async def get_daily_totals(
     db: SessionDB,
     report_date: Annotated[date, Query(alias="date")],
 ) -> DailyTotalsResponse:
-    raise NotImplementedError
+    return await reporting.get_daily_totals(db, report_date)
 
 
 __all__ = ["payment_router"]
