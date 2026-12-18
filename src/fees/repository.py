@@ -73,8 +73,6 @@ class SqlCommissionRepository:
         await _upsert(self._session, CommissionModel, config, config.id)
 
     async def sum_for_payments(self, payment_ids: Sequence[UUID]) -> Money:
-        if not payment_ids:
-            return Money.zero()
         total = await self._session.scalar(
             select(func.coalesce(func.sum(CommissionModel.amount), 0)).where(
                 CommissionModel.payment_id.in_(payment_ids)
