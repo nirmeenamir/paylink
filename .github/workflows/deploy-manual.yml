@@ -1,0 +1,43 @@
+name: Manual deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to deploy
+        type: string
+        default: main
+        required: true
+      simulate_failure:
+        description: Run the health check against a missing endpoint to demonstrate rollback
+        type: boolean
+        default: false
+        required: true
+
+jobs:
+  deploy:
+    name: Manual deploy (self-hosted)
+    runs-on: [self-hosted, windows, paylink-deploy]
+    concurrency:
+      group: deploy-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Deploy release
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = (git rev-parse HEAD).Trim()
+          if ('${{ inputs.simulate_failure }}' -eq 'true') {
+            .\scripts\deploy.ps1 -Sha $sha -SimulateFailure
+          }
+          else {
+            .\scripts\deploy.ps1 -Sha $sha
+          }
+      - name: Write deployment summary
+        if: always()
+        shell: powershell
+        run: |
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## Manual deployment job`n`nJob result: ${{ job.status }}"
