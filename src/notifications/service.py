@@ -86,6 +86,14 @@ class NotificationService:
         sender = self.senders.get(channel)
         if sender is None:
             return
+        if channel is NotificationChannel.SMS and (
+            event.customer_phone is None or not event.customer_phone.strip()
+        ):
+            return
+        if channel is NotificationChannel.EMAIL and (
+            event.customer_email is None or not event.customer_email.strip()
+        ):
+            return
 
         template = template_for(event)
         message = render(template, event, channel)
