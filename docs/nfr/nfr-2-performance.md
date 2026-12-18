@@ -36,10 +36,10 @@ startup fix.
 On 2026-12-18, the full-path smoke used 20 users and a 10-second measured
 window. The NFR-2 run used 200 users, a 100 request/second target, a 10-second
 ramp and a 60-second measured window against the real PayLink API and ElectroCo
-mock. The isolated `paylink-load` project was used. The app and workers needed
-a temporary local Compose override mounting `./config` at `/app/config`; the
-repository Dockerfile does not copy that directory. The override was removed
-after verification.
+mock. The isolated `paylink-load` project was used. At the time of this recorded run,
+the app and workers needed a temporary local Compose override mounting
+`./config` at `/app/config`; the current Dockerfile copies that directory into
+the image.
 
 Example command for the final events run (the run label and CSV prefix were
 `events-run2-fixed-100users`):
@@ -127,6 +127,8 @@ setup attempts, a single app container, the default SQLAlchemy pool, and mock
 billers. The 200-user run was also constrained by the existing per-user
 velocity rule; no limit, fee or fraud configuration was tuned. The temporary
 config mount was needed because the image omits `config/`. These results are
-not production-capacity evidence.
+not production-capacity evidence. The temporary config mount was required by
+the image used for this historical run; the current Dockerfile copies
+`config/`.
 
 **Owner/Reviewer: Nirmeen / Habiba**

@@ -92,10 +92,10 @@ ISO-8601 form, and `Money` values as decimal strings. The registry accepts only
   commits. Reconciliation injects the same publisher when it resolves an
   `UNKNOWN` payment. The outbox is not implemented, so a process failure
   between commit and publish can still lose an event.
-- **NOT WORKING:** the TopUpNet callback adapter calls Payment processing
-  without its required `publisher` argument. Callback outcomes therefore fail
-  before they can publish; the Biller Integration owner needs to wire the
-  shared publisher into that adapter.
+- The TopUpNet callback route delegates through a callback service that passes
+  the shared publisher to Payment processing
+  (`src/biller_integration/routes.py`). The callback path is wired in the
+  current source.
 - Support-approved refunds emit `PaymentRefunded`, but the broker serializer's
   registry accepts only `PaymentCompleted`, `PaymentFailed` and
   `PaymentUnknown`; `PaymentRefunded` is not broker-serializable.
