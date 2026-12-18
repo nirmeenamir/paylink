@@ -51,13 +51,14 @@ def _headers(
     body: bytes,
     *,
     secret: str = SECRET,
+    timestamp: str | None = None,
     signed_timestamp: str | None = None,
 ) -> dict[str, str]:
-    timestamp = str(int(clock().timestamp()))
-    timestamp_to_sign = signed_timestamp or timestamp
+    header_timestamp = timestamp or str(int(clock().timestamp()))
+    timestamp_to_sign = signed_timestamp or header_timestamp
     return {
         "content-type": "application/json",
-        "X-Timestamp": timestamp,
+        "X-Timestamp": header_timestamp,
         "X-Signature": _signature(timestamp_to_sign, body, secret),
     }
 
@@ -338,6 +339,89 @@ def test_v2_requires_signature_over_exact_raw_body(
         assert rejected.json() == {"error": "INVALID_SIGNATURE"}
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/api/v2/bills/inquiry", b'{"meter_no":"10000001"}'),
+        (
+            "POST",
+            "/api/v2/payments",
+            b'{"merchant_ref":"no-headers","meter_no":"10000001",'
+            b'"amount_piasters":35000}',
+        ),
+        ("GET", "/api/v2/payments/no-headers", b""),
+    ],
+)
+def test_v2_every_route_rejects_missing_signature_headers(
+    electroco_v2_app: ElectroCoV2Fixture,
+    method: str,
+    path: str,
+    body: bytes,
+) -> None:
+    client, _, _, _ = electroco_v2_app
+    response = client.request(method, path, content=body, headers={})
+    assert response.status_code == 401
+    assert response.json() == {"error": "INVALID_SIGNATURE"}
+
+
+def test_v2_get_status_rejects_a_signature_over_nonempty_body(
+    electroco_v2_app: ElectroCoV2Fixture,
+) -> None:
+    client, _, clock, _ = electroco_v2_app
+    body = b"{}"
+    response = _v2_request(
+        client,
+        clock,
+        "GET",
+        "/api/v2/payments/nonempty-get-body",
+        body=body,
+        headers=_headers(clock, body),
+    )
+    assert response.status_code == 401
+    assert response.json() == {"error": "INVALID_SIGNATURE"}
+
+
+def test_v2_correct_signature_in_uppercase_is_rejected(
+    electroco_v2_app: ElectroCoV2Fixture,
+) -> None:
+    client, _, clock, _ = electroco_v2_app
+    body = b'{"meter_no":"10000001"}'
+    headers = _headers(clock, body)
+    headers["X-Signature"] = headers["X-Signature"].upper()
+    response = _v2_request(
+        client,
+        clock,
+        "POST",
+        "/api/v2/bills/inquiry",
+        body=body,
+        headers=headers,
+    )
+    assert response.status_code == 401
+    assert response.json() == {"error": "INVALID_SIGNATURE"}
+
+
+def test_v2_wrong_signature_is_rejected_before_expired_timestamp(
+    electroco_v2_app: ElectroCoV2Fixture,
+) -> None:
+    client, _, clock, _ = electroco_v2_app
+    body = b'{"meter_no":"10000001"}'
+    expired_timestamp = str(int(clock().timestamp()) - 301)
+    response = _v2_request(
+        client,
+        clock,
+        "POST",
+        "/api/v2/bills/inquiry",
+        body=body,
+        headers={
+            "content-type": "application/json",
+            "X-Timestamp": expired_timestamp,
+            "X-Signature": "f" * 64,
+        },
+    )
+    assert response.status_code == 401
+    assert response.json() == {"error": "INVALID_SIGNATURE"}
+
+
 @pytest.mark.parametrize("offset_seconds", [-301, 301])
 def test_v2_timestamp_uses_injected_clock(
     electroco_v2_app: ElectroCoV2Fixture,
@@ -363,13 +447,31 @@ def test_v2_timestamp_uses_injected_clock(
     assert expired.json() == {"error": "TIMESTAMP_EXPIRED"}
 
 
+@pytest.mark.parametrize("offset_seconds", [-300, 300])
+def test_v2_timestamp_boundary_is_inclusive(
+    electroco_v2_app: ElectroCoV2Fixture,
+    offset_seconds: int,
+) -> None:
+    client, _, clock, _ = electroco_v2_app
+    body = b'{"meter_no":"10000001"}'
+    boundary_timestamp = str(int(clock().timestamp()) + offset_seconds)
+    response = _v2_request(
+        client,
+        clock,
+        "POST",
+        "/api/v2/bills/inquiry",
+        body=body,
+        headers=_headers(clock, body, timestamp=boundary_timestamp),
+    )
+    assert response.status_code == 200
+
+
 def test_v2_timestamp_check_can_be_disabled_without_disabling_signature(
     electroco_v2_app: ElectroCoV2Fixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, _, clock, _ = electroco_v2_app
+    client, _, clock, _ = electroco_v2_app
     monkeypatch.setenv("ELECTROCO_V2_CHECK_TIMESTAMP", "false")
-    app = create_app(clock=clock, v2_secret=SECRET, check_timestamp=False)
     body = b'{"meter_no":"10000001"}'
     expired_timestamp = "1"
     expired_headers = {
@@ -377,9 +479,10 @@ def test_v2_timestamp_check_can_be_disabled_without_disabling_signature(
         "X-Timestamp": expired_timestamp,
         "X-Signature": _signature(expired_timestamp, body),
     }
-    with TestClient(app) as disabled_client:
+    app = create_app(clock=clock)
+    with TestClient(app) as env_client:
         accepted = _v2_request(
-            disabled_client,
+            env_client,
             clock,
             "POST",
             "/api/v2/bills/inquiry",
@@ -387,7 +490,7 @@ def test_v2_timestamp_check_can_be_disabled_without_disabling_signature(
             headers=expired_headers,
         )
         bad_signature = _v2_request(
-            disabled_client,
+            env_client,
             clock,
             "POST",
             "/api/v2/bills/inquiry",
@@ -457,6 +560,28 @@ def test_v2_idempotency_shares_records_with_v1(
     assert via_v2.json()["tx_id"] == "EC-TX-000002"
     assert v2_status.json() == via_v2.json()
     assert len(state.payments) == 2
+
+
+def test_v2_created_payment_is_idempotent_when_retried_via_v1(
+    electroco_v2_app: ElectroCoV2Fixture,
+) -> None:
+    client, state, clock, _ = electroco_v2_app
+    via_v2 = _v2_payment(client, clock, "v2-then-v1")
+    via_v1 = client.post(
+        "/api/v1/payments",
+        json={
+            "reference": "v2-then-v1",
+            "meter_number": "10000001",
+            "amount": "350.00",
+        },
+    )
+    assert via_v1.status_code == 200
+    assert via_v1.json() == {
+        "status": "PAID",
+        "reference": "v2-then-v1",
+        "biller_transaction_id": via_v2.json()["tx_id"],
+    }
+    assert len(state.payments) == 1
 
 
 def test_v2_delay_records_before_sleep_and_status_confirms_paid(
@@ -577,6 +702,24 @@ def test_v2_down_precedes_signature_and_affects_status_too(
     assert client.get("/_control/requests").status_code == 200
 
 
+def test_v2_down_precedes_bad_signature_for_payment_without_recording(
+    electroco_v2_app: ElectroCoV2Fixture,
+) -> None:
+    client, state, _, _ = electroco_v2_app
+    _set_behavior(client, mode="down")
+    response = client.post(
+        "/api/v2/payments",
+        content=(
+            b'{"merchant_ref":"down-v2","meter_no":"10000001",'
+            b'"amount_piasters":35000}'
+        ),
+        headers={"X-Timestamp": "malformed", "X-Signature": "bad"},
+    )
+    assert response.status_code == 503
+    assert response.json() == {"error": "SERVICE_UNAVAILABLE"}
+    assert "down-v2" not in state.payments
+
+
 def test_v2_rejected_requests_are_logged_with_merchant_ref(
     electroco_v2_app: ElectroCoV2Fixture,
 ) -> None:
@@ -619,25 +762,53 @@ def test_v2_settlement_keeps_decimal_pounds(
     )
 
 
-def test_v2_app_factory_accepts_injected_secret_and_timestamp_setting(
+@pytest.mark.parametrize(
+    ("secret", "expected_status"),
+    [("secret-b", 200), ("secret-a", 401)],
+)
+def test_v2_factory_secret_kwarg_overrides_environment(
     electroco_v2_app: ElectroCoV2Fixture,
+    monkeypatch: pytest.MonkeyPatch,
+    secret: str,
+    expected_status: int,
 ) -> None:
     _, _, clock, _ = electroco_v2_app
-    app = create_app(clock=clock, v2_secret=SECRET, check_timestamp=False)
+    monkeypatch.setenv("ELECTROCO_V2_SECRET", "secret-a")
+    app = create_app(clock=clock, v2_secret="secret-b")
     with TestClient(app) as client:
         body = b'{"meter_no":"10000001"}'
-        timestamp = "1"
-        headers = {
-            "content-type": "application/json",
-            "X-Timestamp": timestamp,
-            "X-Signature": _signature(timestamp, body),
-        }
         response = _v2_request(
             client,
             clock,
             "POST",
             "/api/v2/bills/inquiry",
             body=body,
-            headers=headers,
+            headers=_headers(clock, body, secret=secret),
         )
-    assert response.status_code == 200
+    assert response.status_code == expected_status
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"merchant_ref": "missing-amount", "meter_no": "10000001"},
+        {
+            "merchant_ref": "null-amount",
+            "meter_no": "10000001",
+            "amount_piasters": None,
+        },
+        {
+            "merchant_ref": "invalid-meter-type",
+            "meter_no": 10000001,
+            "amount_piasters": 35000,
+        },
+    ],
+)
+def test_v2_payment_rejects_missing_or_invalid_amount_and_meter(
+    electroco_v2_app: ElectroCoV2Fixture,
+    payload: dict[str, object],
+) -> None:
+    client, _, clock, _ = electroco_v2_app
+    response = _v2_post(client, clock, "/api/v2/payments", payload)
+    assert response.status_code == 400
+    assert response.json() == {"error": "INVALID_REQUEST"}
