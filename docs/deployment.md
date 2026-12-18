@@ -31,10 +31,16 @@ Compose tags the seven built services `paylink-<service>:<IMAGE_TAG>`: the app, 
 3. It sets `IMAGE_TAG` to the first 12 characters of the requested SHA, runs `docker compose build`, then starts or updates the whole stack with `docker compose up -d --remove-orphans --no-build`.
 4. It runs `healthcheck.ps1` with a 180-second default timeout. On success, the full SHA becomes the new last-good SHA. The script logs `SUCCESS`, retains the newest three release tags per built image plus any in-use or last-good tag, and prints running image tags from `docker compose ps --format json`.
 5. On a failed deployment with a prior last-good SHA, it sets `IMAGE_TAG` to that SHA's first 12 characters, restores the old images with `docker compose up -d --remove-orphans --no-build`, and runs the same health check. It logs `ROLLED BACK to <sha>` or `ROLLBACK FAILED` and exits with code 1 either way. If the first deployment fails, it runs `docker compose down --remove-orphans` without `-v`; the database volume is retained.
-6. Rollback never runs `alembic downgrade` and never removes volumes. The app image runs `alembic upgrade head` at startup.
+6. Rollback never runs `alembic downgrade` and never removes volumes. The Compose app startup runs `alembic upgrade head`, seeds the biller catalog, seeds fee rules, and then starts the API. Both seeds skip rows that already exist, so the startup sequence is safe to repeat.
 7. `-DryRun` prints the planned Docker commands and exits 0 without executing Docker commands.
 
 The script writes a short deployment summary, including the SHA, result, previous SHA, running tags, and health details, to the GitHub step summary when available. `-SimulateFailure` makes the health check request a nonexistent path, so the same failure and rollback path can be demonstrated honestly.
+
+## Verified deployment
+
+- First successful deploy: https://github.com/nirmeenamir/paylink/actions/runs/50288798911 commit : '8090838'
+- - Rollback demo (deploy-manual, simulate_failure=true): https://github.com/nirmeenamir/paylink/actions/runs/50295367817. Result: the simulated deployment failure triggered a rollback, and the stack ended healthy on the last-good release `4b8579715e39b5570a60173138cd0d1668b27d6f`. Health check: `GET /health=200`; workers healthy with 0 restarts.
+
 
 ## Runner setup on Windows
 
@@ -43,8 +49,11 @@ Prerequisites:
 - Docker Desktop installed and running with Linux containers and the WSL2 backend.
 - The laptop stays awake and connected while it is expected to deploy; sleep stops the local stack and runner.
 - The runner account can use Docker Desktop and the repository workspace.
+- The runner account's PowerShell execution policy must allow Actions-generated scripts. The observed failure was: `File ...\_work\_temp\<guid>.ps1 cannot be loaded because running scripts is disabled on this system`. Fix it with `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned -Force`, then verify using `Get-ExecutionPolicy -List`.
 
-In GitHub, open **Settings > Actions > Runners > New self-hosted runner > Windows x64**, follow the displayed setup instructions, add the `paylink-deploy` custom label, and install the runner as a service. The registration token is secret and short-lived: do not commit or share it.
+In GitHub, open **Settings > Actions > Runners > New self-hosted runner > Windows x64**, follow the displayed setup instructions, and add the `paylink-deploy` custom label. Run the runner interactively from its installation directory with `.\run.cmd`; Docker Desktop runs in the user's session, and a Windows service account usually cannot access it. Installing the runner as a service is optional and untested. The registration token is secret and short-lived: do not commit or share it.
+
+The first deploy builds all images and can take several minutes. Keep the laptop awake and Docker Desktop running throughout the build and deployment.
 
 GitHub only sends a job to a self-hosted runner whose labels match the job's `runs-on` list. The automatic deploy job has those labels and only runs after a push to `main` succeeds in all three CI jobs. The manual rollback demo also targets this runner.
 

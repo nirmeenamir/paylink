@@ -4,35 +4,14 @@ Verified against the isolated Compose project `paylink-load` on 2026-12-18.
 The requests below use synthetic customer data. Never copy a live access token
 into slides, logs or chat.
 
-## Start the isolated demo stack
+## Use the running stack
 
-The Docker image does not copy `config/`, so the default Compose app exits
-without a local config mount. Use this temporary override; it is not committed:
-
-```powershell
-Remove-Item Env:RABBITMQ_URL -ErrorAction SilentlyContinue
-$override = Join-Path $env:TEMP "paylink-load-override.yml"
-@'
-services:
-  app:
-    volumes:
-      - ./config:/app/config:ro
-  notifications-worker:
-    volumes:
-      - ./config:/app/config:ro
-  reconciliation-worker:
-    volumes:
-      - ./config:/app/config:ro
-'@ | Set-Content -Path $override -Encoding UTF8
-$env:COMPOSE_FILE = "docker-compose.yml;$override"
-docker compose -p paylink-load up -d --build
-Invoke-WebRequest http://localhost:8000/health
-docker compose -p paylink-load exec -T app python -m src.biller_catalog.seed
-docker compose -p paylink-load exec -T app python -m src.fees.seed
-```
-
-Observed health response: `200 {"status":"ok"}`. The catalog and fee seed
-commands reported three billers and three fee rules added.
+The recorded scenarios below were exercised against the isolated Compose
+project `paylink-load`. The current Dockerfile copies `config/` into the image,
+and the Compose app startup applies migrations and seeds the biller catalog
+and fee rules. Do not start a second Compose project while another stack is
+using the same host ports. The repository helper can run the three scenarios
+against the already-running stack: `python scripts/demo_flow.py`.
 
 ## 0:00–1:00 — Register, authenticate and fund a customer
 
@@ -150,20 +129,18 @@ completed, there are three `payment_unknown` and three `payment_completed`
 rows. A redelivery did not create duplicates because `(event_id, channel)` is
 unique.
 
-**NOT WORKING:** the TopUpNet callback adapter calls Payment processing
-without its required `publisher` argument. Callback outcomes fail before
-publishing; the ElectroCo API demo above does not use this path.
+The current TopUpNet callback route delegates through a callback service that
+passes the shared publisher to Payment processing
+([src/biller_integration/routes.py](../src/biller_integration/routes.py)).
+The ElectroCo scenarios above do not exercise the TopUpNet callback path.
 
 ## 6:30–8:00 — Deployment/pipeline note
 
-**NOT WORKING:** `docs/deployment.md` is absent on this branch, so there is no
-verified deployment walkthrough to link or claim. The closest existing
-reference is [deployment-comparison.md](deployment-comparison.md); it compares
-deployment options but is not a runnable pipeline guide. Do not claim a
-deployment occurred during this local demo.
+See [deployment.md](deployment.md) for the pipeline, health check, and rollback
+procedure. This API demo flow does not itself run a deployment.
 
-Say: “The local payment path is verified; deployment remains a separate
-pipeline task and is not demonstrated here.”
+Say: “The payment scenarios are demonstrated locally; deployment and rollback
+are separate pipeline operations.”
 
 ## Cleanup
 
