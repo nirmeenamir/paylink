@@ -28,6 +28,7 @@ from src.reconciliation.domain import (
     STATE_FAILED,
     STATE_UNKNOWN,
     STATUS_MISMATCH,
+    UNKNOWN_NOT_SETTLED,
     Difference,
     ReconciliationReport,
     SettlementLine,
@@ -525,12 +526,23 @@ async def test_service_end_to_end_persists_differences_and_only_confirms_unknown
     assert duplicate_target.state == PaymentStatus.COMPLETED
     assert unknown_unlisted.state == PaymentStatus.UNKNOWN
 
-    with pytest.raises(NotImplementedError, match="releases held wallet funds"):
-        await service_layer.run(
-            biller_code,
-            date(2026, 12, 11),
-            _csv_text(biller_code),
-        )
+    manual_review_report = await service_layer.run(
+        biller_code,
+        date(2026, 12, 11),
+        _csv_text(biller_code),
+    )
+    unknown_difference = next(
+        difference
+        for difference in manual_review_report.differences
+        if difference.difference_type == UNKNOWN_NOT_SETTLED
+    )
+    assert "manual review: automatic fail is not available" in unknown_difference.details
+    assert unknown_difference.payment_id == unknown_unlisted.id
+    saved_manual_review_report = await reconciliation_session.get(
+        ReconciliationReportRecord,
+        manual_review_report.report_id,
+    )
+    assert saved_manual_review_report is not None
     await reconciliation_session.refresh(unknown_unlisted)
     assert unknown_unlisted.state == PaymentStatus.UNKNOWN
 

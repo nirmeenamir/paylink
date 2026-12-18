@@ -1,6 +1,6 @@
 # Interfaces and events (contract between modules)
  
-**Status:** Proposed, to be agreed by Sama (architecture), Abdallah (Wallet, Payment), Nirmeen (Notifications, Reconciliation) and Habiba (Fees, Fraud).  
+**Status:** Agreed by Sama (architecture). Module-owner confirmations are tracked in §6.  
 **Related:** ADR-001, ADR-002, ADR-003
  
 This page fixes the points where modules meet, so everyone can build and test without waiting for the others. Names that already exist in the repository (`tests/fakes`, `src/shared`) are reused on purpose.
@@ -41,10 +41,10 @@ Events are published only after the payment change is saved (ADR-002). The event
  
 | Item | Choice |
 |---|---|
-| Exchange | `paylink.payments` (topic exchange) |
+| Exchange | `paylink.events` (durable topic) |
 | Routing keys | `payment.completed`, `payment.failed`, `payment.unknown` |
-| Notifications queue | `notifications.payments`, bound to `payment.*` |
-| Failed deliveries | Dead-letter queue `notifications.payments.dlq` |
+| Notifications queue | `notifications.payment_events`, bound to `payment.*` |
+| Failed deliveries | Dead-letter exchange `paylink.events.dlx` (fanout), queue `paylink.dead_letter` |
 | Duplicates | Possible. Consumers must ignore an `event_id` they already handled |
  
 Decision to confirm: a **Rejected** payment (fraud check or not enough funds) is answered immediately in the API response and does not create an event or an SMS. The brief asks for SMS and push on completion and on failure only.
@@ -81,12 +81,14 @@ Rules:
 - The adapter for a biller is chosen by a factory from configuration. A new biller means a new adapter and configuration only (hard case 8).
  
 ## 3. TopUpNet callback
- 
+
+Endpoint: `POST /callbacks/topupnet` (the path in `TOPUPNET_CALLBACK_URL`), implemented in `src/biller_integration/routes.py` and mounted in `src/main.py`. It has no authentication in this phase (team decision).
+
 | Step | Who |
 |---|---|
-| Callback arrives at an endpoint in Biller Integration | Biller Integration |
-| It is translated to a `BillerResult` and passed to Payment's public service | Biller Integration |
-| Payment applies it only if the payment is still waiting. A repeated callback is ignored and logged (hard case 6) | Payment |
+| Callback arrives at `POST /callbacks/topupnet` in Biller Integration | Biller Integration |
+| The TopUpNet adapter turns the body into a `BillerCallback`, then a `BillerResult`, and passes it to Payment's public service (`apply_biller_result`) | Biller Integration |
+| Payment applies it only if the payment is still waiting. A repeated callback is ignored and logged; the endpoint still answers `200` (hard case 6) | Payment |
  
 ## 4. Interfaces Payment uses (already stubbed in `tests/fakes`)
  

@@ -1,4 +1,9 @@
+"""Biller settings, read from environment variables (see .env.example).
 
+Business numbers such as the biller timeout live in src/core/config.py
+(PaymentSettings.biller_timeout_seconds). This file only holds where each
+biller is and which API version to use.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ class BillerSettings(BaseSettings):
 
     electroco_base_url: str = "http://electroco-mock:9001"
     electroco_api_version: str = "v1"
+    electroco_v2_secret: str = ""
     aquaco_base_url: str = "http://aquaco-mock:9002"
     topupnet_base_url: str = "http://topupnet-mock:9003"
     topupnet_callback_url: str = "http://app:8000/callbacks/topupnet"

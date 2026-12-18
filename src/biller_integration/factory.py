@@ -1,5 +1,4 @@
 
-
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -47,6 +46,7 @@ def _electroco(settings: BillerSettings, timeout: float) -> Callable[[], BillerA
         settings.electroco_base_url,
         api_version=settings.electroco_api_version,
         timeout=timeout,
+        secret=settings.electroco_v2_secret or None,
     )
 
 
@@ -61,14 +61,12 @@ def _topupnet(settings: BillerSettings, timeout: float) -> Callable[[], BillerAd
         timeout=timeout,
     )
 
-
 # One row per live biller: its code and how to build its adapter.
 _LIVE_BILLERS = (
     (ElectroCoAdapter.code, _electroco),
     (AquaCoAdapter.code, _aquaco),
     (TopUpNetAdapter.code, _topupnet),
 )
-
 
 def build_default_factory(
     settings: BillerSettings | None = None,

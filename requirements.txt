@@ -1,5 +1,6 @@
 fastapi
 uvicorn[standard]
+aio-pika>=9.4
 pydantic[email]
 pydantic-settings
 pytest

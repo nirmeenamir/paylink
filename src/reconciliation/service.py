@@ -140,19 +140,24 @@ class ReconciliationService:
                     )
                 )
             elif snapshot.state == STATE_UNKNOWN:
-                await self.resolver.fail_unknown(
-                    snapshot.payment_id,
-                    "not listed in the settlement file",
-                )
+                try:
+                    await self.resolver.fail_unknown(
+                        snapshot.payment_id,
+                        "not listed in the settlement file",
+                    )
+                except NotImplementedError:
+                    detail = "manual review: automatic fail is not available"
+                else:
+                    detail = (
+                        f"Unknown payment {snapshot.reference} is not listed "
+                        "in the settlement file."
+                    )
                 differences.append(
                     Difference(
                         difference_type=UNKNOWN_NOT_SETTLED,
                         payment_id=snapshot.payment_id,
                         biller_transaction_id=snapshot.biller_transaction_id,
-                        details=(
-                            f"Unknown payment {snapshot.reference} is not listed "
-                            "in the settlement file."
-                        ),
+                        details=detail,
                     )
                 )
 

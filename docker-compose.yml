@@ -10,6 +10,18 @@ services:
       timeout: 5s
       retries: 10
 
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-paylink}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-paylink}
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
   db-test:
     image: postgres:16-alpine
     profiles: ["test"]
@@ -41,6 +53,8 @@ services:
   app:
     build: .
     env_file: .env
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-paylink}:${RABBITMQ_DEFAULT_PASS:-paylink}@rabbitmq:5672/
     ports:
       - "8000:8000"
     depends_on:
@@ -52,11 +66,51 @@ services:
       timeout: 5s
       retries: 5
 
+  notifications-worker:
+    build: .
+    command: ["python", "-m", "src.workers.notifications"]
+    env_file: .env
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-paylink}:${RABBITMQ_DEFAULT_PASS:-paylink}@rabbitmq:5672/
+      SMS_BASE_URL: http://sms-mock:9004
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      sms-mock:
+        condition: service_healthy
+
+  reconciliation-worker:
+    build: .
+    command: ["python", "-m", "src.workers.reconciliation"]
+    env_file: .env
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-paylink}:${RABBITMQ_DEFAULT_PASS:-paylink}@rabbitmq:5672/
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      electroco-mock:
+        condition: service_healthy
+      aquaco-mock:
+        condition: service_healthy
+      topupnet-mock:
+        condition: service_healthy
+
   electroco-mock:
     build:
       context: .
       dockerfile: mocks/Dockerfile
     command: ["uvicorn", "mocks.electroco.app:app", "--host", "0.0.0.0", "--port", "9001"]
+    environment:
+      ELECTROCO_V2_SECRET: ${ELECTROCO_V2_SECRET:-change_me_dev_only}
+      ELECTROCO_V2_CHECK_TIMESTAMP: ${ELECTROCO_V2_CHECK_TIMESTAMP:-true}
     ports:
       - "127.0.0.1:9001:9001"
     healthcheck:

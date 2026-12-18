@@ -1,6 +1,6 @@
 # PayLink Mock Biller Contracts
 
-Version 1.7 - Phase 2 - owner: Nirmeen (writes the mocks) - main reader: Sama (writes the adapters)
+Version 1.8 - Phase 2 - owner: Nirmeen (writes the mocks) - main reader: Sama (writes the adapters)
 
 This file is the single agreement between the mock servers in `mocks/` and the adapters in `biller_integration/`.
 The brief only describes the billers' behaviour. The field names, paths and codes below are **our own design decisions**.
@@ -49,7 +49,7 @@ ELECTROCO_V2_CHECK_TIMESTAMP=true
 ```
 
 `ELECTROCO_API_VERSION` is the only switch the app needs for the v2 change request (adapter code and config only).
-`TOPUPNET_CALLBACK_URL` is the URL PayLink sends to TopUpNet. The callback endpoint itself belongs to the app, so Sama decides the final path.
+`TOPUPNET_CALLBACK_URL` is the URL PayLink sends to TopUpNet. The callback endpoint is `POST /callbacks/topupnet` (decided by Sama; implemented in `src/biller_integration/routes.py`).
 `AQUACO_FAST=true` makes AquaCo answer instantly (section 5). Use it for automated tests and the load test. A runtime `normal_delay_seconds` value overrides it.
 `ELECTROCO_V2_CHECK_TIMESTAMP=false` turns off only the 300 second timestamp check of ElectroCo v2 (section 4.2). The signature check always stays on.
 
@@ -216,6 +216,15 @@ For `GET` the body is the empty string. Python reference:
 ```python
 import hmac, hashlib
 signature = hmac.new(secret.encode(), f"{timestamp}.".encode() + body_bytes, hashlib.sha256).hexdigest()
+```
+
+Test vector (compact JSON body, development-only secret):
+
+```
+secret = change_me_dev_only
+timestamp = 1765359000
+body = {"merchant_ref":"PL-20261210-000123","meter_no":"10000001","amount_piasters":35000}
+signature = 7f66b5057a7945d5ce8cc648252f1c85a92673272817e96fd6739b5e0ca81726
 ```
 
 - Missing or wrong signature: `401 {"error": "INVALID_SIGNATURE"}`.
@@ -484,16 +493,18 @@ Habiba and Sama should test both the "recorded" and the "not recorded" paths. Th
 
 ## 11. Open points
 
-- Final path of the TopUpNet callback endpoint in the app: Sama.
+- ~~Final path of the TopUpNet callback endpoint in the app~~ — resolved: `POST /callbacks/topupnet` (§12.6).
 - Refusal rules differ on purpose, but they are **our decision, not the brief's**: ElectroCo refuses any amount different from the bill (`AMOUNT_MISMATCH`), AquaCo refuses only an amount above the bill (partial payments are accepted). Keep or align?
 - What the single-payment limits (5 and 10,000) and the daily limit apply to: the **bill amount** or the **total with the service fee**. It changes the expected result for meters `10000005` and `10000008`. Decide with Abdallah (owner of the fraud chain), write it in `docs/requirements.md`, then fix the "Use" column of those meters here.
-- How many SMS requests hard case 5 expects in `/_control/requests`: 4 (first attempt plus 3 retries, the suggested reading of "retried 3 times") or 3. Decide with Sama and write the number in the test.
+- ~~How many SMS requests hard case 5 expects in `/_control/requests`~~ — resolved: 4 (initial attempt plus 3 retries), written in `tests/hard_cases/test_hc5_sms_down.py` (§12.6).
 - Business day for the daily limit: Cairo midnight or UTC. It affects the tests with the fake clock. Settlement files use UTC dates either way.
 - Real timing of the TopUpNet callback in the demo: Nirmeen sets it with `callback_delay_seconds`.
 
-## 12. Implementation decisions (v1.7)
+## 12. Implementation decisions (v1.8)
 
 These points were not fixed in v1.6. They describe how the mocks in `mocks/` behave, and adapters and tests may rely on them.
+
+v1.8: ElectroCo v2 implemented; decisions in 12.1/12.2.
 
 ### 12.1 All mocks
 
@@ -504,12 +515,18 @@ These points were not fixed in v1.6. They describe how the mocks in `mocks/` beh
 - In `drop_response` and `drop_request` the mock answers an empty `504` after `hang_seconds`. The request log shows `response_status: null` for these requests.
 - A second `POST /_control/settlement/tamper` for the same `date` replaces the first one. Unknown fields in a tamper body return `400`.
 - Order of checks when a biller payment is created: `down` (503), then request validation (400), then the unknown meter or subscriber check (TopUpNet: the phone check), then idempotency (a known reference gets its first answer again in every mode except `down`, with no new id and no new callback), then the behavior mode. The SMS mock has no idempotency (section 12.5).
+- For ElectroCo v2 business requests, check order is `down` (503), signature (401 `INVALID_SIGNATURE`), timestamp (401 `TIMESTAMP_EXPIRED`), body validation (400), unknown meter (404), idempotency, then behavior mode. Signature validation precedes timestamp validation.
 
 ### 12.2 ElectroCo
 
 - A well-formed amount that differs from the bill, including `"0.00"`, is `REFUSED` with `AMOUNT_MISMATCH`, not `400`.
 - The status query of a refused payment answers `{"status": "REFUSED", "reference": "...", "error_code": "..."}`.
-- Only API v1 is implemented in the mock for now. API v2 (section 4) comes with the change request.
+- For v2, an expired timestamp with a wrong signature returns `401 {"error":"INVALID_SIGNATURE"}`. Exactly 300 seconds in either direction is accepted; a greater difference returns `401 {"error":"TIMESTAMP_EXPIRED"}`.
+- Missing or malformed `X-Timestamp` or `X-Signature`, uppercase signature hex, non-hex signature, or a signature not exactly 64 lowercase hex characters returns `401 {"error":"INVALID_SIGNATURE"}`. The signature is checked with a constant-time comparison over `f"{timestamp}.".encode() + raw_body_bytes`; the path is not signed. A GET request uses an empty body.
+- `amount_piasters` must be a non-negative JSON integer; booleans, floats (including `35000.0`), strings, negative values, missing values and `null` return `400 {"error":"INVALID_REQUEST"}`. Zero is well-formed and is recorded as `REFUSED` with `AMOUNT_MISMATCH`.
+- v1 and v2 share recorded payments and idempotency: the same reference sent through either version returns the same recorded payment and transaction id, using that version's response fields.
+- The request log stores valid JSON bodies as parsed JSON and invalid JSON bodies as text for both v1 and v2. It logs rejected v2 business requests too, including `401`, `400` and `404` responses; it extracts `merchant_ref` from v2 payment bodies and status paths.
+- `create_app` accepts `v2_secret` and `check_timestamp` keyword arguments, which override `ELECTROCO_V2_SECRET` and `ELECTROCO_V2_CHECK_TIMESTAMP`. Defaults are `change_me_dev_only` and `true`; setting timestamp checking to false disables only the timestamp check, not signature verification.
 
 ### 12.3 AquaCo
 
@@ -533,3 +550,8 @@ These points were not fixed in v1.6. They describe how the mocks in `mocks/` beh
 - `reference` is optional (absent or `null`). `to` and `message` must be non-empty strings, otherwise `400 {"error_code": "INVALID_REQUEST"}`.
 - In `delay` mode the message is accepted (and listed by `GET /sms/messages`) before the wait.
 - `POST /_control/reset` also clears the accepted messages. `GET /sms/messages` is never delayed and is not written to the request log.
+
+### 12.6 Team decisions closed on 2026-12-17
+
+- TopUpNet callback endpoint: `POST /callbacks/topupnet` (Biller Integration owns the route; Payment ignores and logs duplicate callbacks).
+- Hard case 5 expects **4** SMS requests in `/_control/requests`: the first attempt plus 3 retries (fixed in `tests/hard_cases/test_hc5_sms_down.py`).
