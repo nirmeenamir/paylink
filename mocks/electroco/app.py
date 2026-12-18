@@ -44,8 +44,8 @@ class _Codec:
     format_amount: AmountFormatter
     delay_before_inquiry_validation: bool
 
-    def error(self, code: str) -> JSONResponse:
-        return JSONResponse({self.error_field: code}, status_code=400)
+    def error(self, code: str, *, status_code: int = 400) -> JSONResponse:
+        return JSONResponse({self.error_field: code}, status_code=status_code)
 
     def inquiry_answer(self, meter: Meter) -> JSONResponse:
         return JSONResponse(
@@ -238,7 +238,7 @@ async def _inquiry(
         return codec.error("INVALID_REQUEST")
     meter = METERS.get(meter_number)
     if meter is None:
-        return _error_response(codec, "METER_NOT_FOUND", 404)
+        return codec.error("METER_NOT_FOUND", status_code=404)
 
     if delay_all and not codec.delay_before_inquiry_validation:
         await sleep(state.behavior.delay_seconds)
@@ -267,7 +267,7 @@ async def _create_payment(
 
     meter = METERS.get(meter_number)
     if meter is None:
-        return _error_response(codec, "METER_NOT_FOUND", 404)
+        return codec.error("METER_NOT_FOUND", status_code=404)
 
     existing = state.payments.get(reference)
     if existing is not None:
@@ -404,10 +404,6 @@ def _validate_payment(
     ):
         return None
     return reference, meter_number, amount
-
-
-def _error_response(codec: _Codec, code: str, status_code: int) -> JSONResponse:
-    return JSONResponse({codec.error_field: code}, status_code=status_code)
 
 
 def _natural_result(meter: Meter, amount: Decimal) -> tuple[str, str | None]:
