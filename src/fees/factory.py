@@ -9,8 +9,13 @@ from __future__ import annotations
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.config import get_business_config
+from src.fees.domain.commission import CommissionService
 from src.fees.domain.service import FeeService
-from src.fees.repository import SqlFeeRuleRepository, SqlLimitConfigRepository
+from src.fees.repository import (
+    SqlCommissionRepository,
+    SqlFeeRuleRepository,
+    SqlLimitConfigRepository,
+)
 
 
 def build_fee_service(db: AsyncSession) -> FeeService:
@@ -24,4 +29,13 @@ def build_fee_service(db: AsyncSession) -> FeeService:
     )
 
 
-__all__ = ["build_fee_service"]
+def build_commission_service(db: AsyncSession) -> CommissionService:
+    """A CommissionService that reads records for this database session."""
+    config = get_business_config()
+    return CommissionService(
+        commissions=SqlCommissionRepository(db),
+        rate=config.commission.rate,
+    )
+
+
+__all__ = ["build_commission_service", "build_fee_service"]

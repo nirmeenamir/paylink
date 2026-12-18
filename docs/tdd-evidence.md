@@ -24,6 +24,7 @@ Rules for the team:
 | 12 | FeeService (fee, quote, commission, limits) | Habiba | `e40f493` | `07447b1` | `736facc` |
 | 13 | Fee tables, SQL repositories, level names and migration | Habiba | `3f7fdb5` | `969305e` | `b09740f` |
 | 14 | Fraud identity accounts adapter | Habiba | `dfd2a1c` | `29d12c3` | `f72e098` |
+| 15 | CommissionService totals and public export (sum_for_payments, build_commission_service) | Habiba | `4a1506c` | `a7b0f09` | `c03f7c1` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -341,3 +342,24 @@ ERROR tests/unit/fraud/test_identity_account_directory.py
 
 **Refactor** (`f72e098`): behaviour unchanged, tests still `12 passed`.
 - User-id parsing moved into `_as_uuid`, shared by both methods, with a clear error for a non-UUID id.
+
+## 15. CommissionService totals and public export
+
+- Requirements: FR-17 (agent commission), FR-28 (daily totals need commissions paid) and ADR-003 (Fees owns `commissions`; other modules use the public interface).
+- Tests: `tests/unit/fees/test_commission_service.py`, `tests/unit/fees/test_commission_repository.py`, `tests/unit/fees/test_fees_exports.py`, `tests/unit/fees/test_fee_wiring.py` (+7 tests).
+- Code: `src/fees/domain/ports.py`, `src/fees/domain/commission.py`, `src/fees/repository.py`, `src/fees/factory.py`, `src/fees/__init__.py`.
+
+**Red** (`4a1506c`): the tests were added before the interface. Running the four files fails to collect because `CommissionService` and `build_commission_service` are not exported from `src.fees`:
+
+```
+ImportError: cannot import name 'CommissionService' from 'src.fees'
+ERROR tests/unit/fees/test_fee_wiring.py
+1 error
+```
+
+**Green** (`a7b0f09`): `CommissionRepository.sum_for_payments(payment_ids)`, `CommissionService.total_for_payments(payment_ids)` (zero for no ids), `SqlCommissionRepository.sum_for_payments` (SQL sum over the owned `commissions` table), `build_commission_service(db)` reading `commission.rate` from the business configuration, and the public exports. Result: `22 passed` in the four files, `194 passed` in `tests/unit/fees`.
+
+**Refactor** (`c03f7c1`): behaviour unchanged, tests still `194 passed`.
+- The empty-list check stayed in `CommissionService.total_for_payments` only; the SQL repository sums the given ids.
+
+Full unit suite: `1233 passed, 1 skipped`; `ruff check .` clean.

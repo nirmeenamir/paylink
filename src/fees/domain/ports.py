@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Protocol
 from uuid import UUID
 
 from src.fees.domain.config import CommissionConfig, FeeRuleConfig, LimitConfig
+from src.shared.money import Money
 
 
 class FeeRuleRepository(Protocol):
@@ -24,6 +26,8 @@ class CommissionRepository(Protocol):
     async def get_by_payment(self, payment_id: UUID) -> CommissionConfig | None: ...
 
     async def save(self, config: CommissionConfig) -> None: ...
+
+    async def sum_for_payments(self, payment_ids: Sequence[UUID]) -> Money: ...
 
 
 class AuditPort(Protocol):

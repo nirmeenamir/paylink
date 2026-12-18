@@ -7,14 +7,16 @@ database changes together in one transaction (ADR-001).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.fees.domain.config import CommissionConfig, FeeRuleConfig, LimitConfig
 from src.fees.models import CommissionModel, FeeRuleModel, LimitConfigModel
+from src.shared.money import Money
 
 
 async def _upsert(session: AsyncSession, model: type[Any], config: Any, config_id: UUID) -> None:
@@ -69,3 +71,11 @@ class SqlCommissionRepository:
 
     async def save(self, config: CommissionConfig) -> None:
         await _upsert(self._session, CommissionModel, config, config.id)
+
+    async def sum_for_payments(self, payment_ids: Sequence[UUID]) -> Money:
+        total = await self._session.scalar(
+            select(func.coalesce(func.sum(CommissionModel.amount), 0)).where(
+                CommissionModel.payment_id.in_(payment_ids)
+            )
+        )
+        return Money(total if total is not None else 0)

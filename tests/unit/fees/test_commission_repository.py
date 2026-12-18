@@ -47,3 +47,26 @@ async def test_a_payment_cannot_have_two_commissions(db_session):
         await repo.save(commission(payment_id))
     await db_session.rollback()
     assert await repo.get_by_payment(payment_id) is None
+
+
+async def test_sum_for_payments_is_zero_when_no_payments_are_given(db_session):
+    assert await SqlCommissionRepository(db_session).sum_for_payments([]) == Money("0.00")
+
+
+async def test_sum_for_payments_sums_only_the_given_payments(db_session):
+    repo = SqlCommissionRepository(db_session)
+    first = commission(amount=Money("1.00"))
+    second = commission(amount=Money("2.50"))
+    other = commission(amount=Money("9.00"))
+    for item in (first, second, other):
+        await repo.save(item)
+
+    total = await repo.sum_for_payments([first.payment_id, second.payment_id])
+
+    assert total == Money("3.50")
+
+
+async def test_sum_for_payments_is_zero_for_unknown_payments(db_session):
+    assert await SqlCommissionRepository(db_session).sum_for_payments([uuid4()]) == Money(
+        "0.00"
+    )

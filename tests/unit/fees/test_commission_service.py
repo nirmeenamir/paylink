@@ -59,3 +59,19 @@ async def test_negative_fee_is_rejected(service):
 async def test_rate_must_be_between_0_and_1(repo, rate):
     with pytest.raises(ValueError):
         CommissionService(commissions=repo, rate=Decimal(rate))
+
+
+async def test_total_for_payments_is_zero_when_no_payments_are_given(service, repo):
+    assert await service.total_for_payments([]) == Money("0.00")
+    assert repo.sum_calls == []
+
+
+async def test_total_for_payments_sums_only_the_given_payments(service, repo):
+    first = await service.record(payment_id=uuid4(), agent_id=uuid4(), fee=Money("2.50"))
+    second = await service.record(payment_id=uuid4(), agent_id=uuid4(), fee=Money("5.00"))
+    await service.record(payment_id=uuid4(), agent_id=uuid4(), fee=Money("7.50"))
+
+    total = await service.total_for_payments([first.payment_id, second.payment_id])
+
+    assert total == Money("3.00")
+    assert repo.sum_calls == [[first.payment_id, second.payment_id]]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -46,3 +47,8 @@ class CommissionService:
         )
         await self._commissions.save(record)
         return record
+
+    async def total_for_payments(self, payment_ids: Sequence[UUID]) -> Money:
+        if not payment_ids:
+            return Money.zero()
+        return await self._commissions.sum_for_payments(payment_ids)
