@@ -20,18 +20,23 @@ SCENARIO = os.getenv("SCENARIO", "mocks")
 RUN_LABEL = os.getenv("RUN_LABEL", SCENARIO)
 TARGET_RATE = int(os.getenv("TARGET_RATE", "100"))
 USER_COUNT = int(os.getenv("USER_COUNT", str(TARGET_RATE)))
-if TARGET_RATE < 100:
-    raise ValueError("TARGET_RATE must be at least 100")
-if USER_COUNT < 100:
-    raise ValueError("USER_COUNT must be at least 100")
-USER_THROUGHPUT = TARGET_RATE / USER_COUNT
 DURATION_SECONDS = int(os.getenv("DURATION_SECONDS", "60"))
 RAMP_SECONDS = 10
 EVENT_PUBLISHER_PORT = int(os.getenv("EVENT_PUBLISHER_PORT", "8765"))
 EVIDENCE_DIR = Path(os.getenv("EVIDENCE_DIR", "docs/nfr/evidence"))
+PAYMENT_SERVICE_CODE = os.getenv("PAYMENT_SERVICE_CODE", "ELECTROCO")
+PAYMENT_AMOUNT = os.getenv("PAYMENT_AMOUNT", "350.00")
+PAYMENT_WALLET_FUNDING = os.getenv("PAYMENT_WALLET_FUNDING", "5000.00")
+PAYMENT_SMOKE = SCENARIO == "payments" and os.getenv("PAYMENT_SMOKE") == "yes"
+if TARGET_RATE < 100 and not PAYMENT_SMOKE:
+    raise ValueError("TARGET_RATE must be at least 100")
+if USER_COUNT < 100 and not PAYMENT_SMOKE:
+    raise ValueError("USER_COUNT must be at least 100")
+USER_THROUGHPUT = TARGET_RATE / USER_COUNT
 _STARTED_AT: float | None = None
 _WINDOW_REQUESTS = 0
 _WINDOW_FAILURES = 0
+_WINDOW_BUSINESS_REJECTIONS = 0
 _WINDOW_LATENCIES: list[float] = []
 _EVENT_PUBLISHER_PROCESS: subprocess.Popen[bytes] | None = None
 
@@ -153,9 +158,125 @@ class PaymentsUser(HttpUser):
     host = "http://app:8000"
     wait_time = constant_throughput(USER_THROUGHPUT)
 
+    def on_start(self) -> None:
+        self.phone = f"010{uuid4().int % 100_000_000:08d}"
+        self.password = "LoadTest-Passw0rd!"
+        email = f"load-{uuid4().hex}@example.com"
+        registration = self.client.post(
+            "/api/auth/register",
+            params={
+                "name": "PayLink Load",
+                "phone": self.phone,
+                "email": email,
+                "password": self.password,
+            },
+            name="Setup register",
+        )
+        if registration.status_code != 200:
+            raise RuntimeError(
+                f"Load user registration failed: HTTP {registration.status_code}"
+            )
+
+        login = self.client.post(
+            "/api/auth/login",
+            json={"phone": self.phone, "password": self.password},
+            name="Setup login",
+        )
+        if login.status_code != 200:
+            raise RuntimeError(f"Load user login failed: HTTP {login.status_code}")
+        login_data = login.json()
+        token_data = login_data[0] if isinstance(login_data, list) else login_data
+        token = token_data.get("access_token") if isinstance(token_data, dict) else None
+        if not isinstance(token, str):
+            raise RuntimeError("Load user login response has no access token")
+        self.headers = {"Authorization": f"Bearer {token}"}
+
+        services_response = self.client.get(
+            f"/billers/{PAYMENT_SERVICE_CODE}/services",
+            headers=self.headers,
+            name="Setup service lookup",
+        )
+        if services_response.status_code != 200:
+            raise RuntimeError(
+                f"Load service lookup failed: HTTP {services_response.status_code}"
+            )
+        services = services_response.json()
+        if not services or not isinstance(services, list):
+            raise RuntimeError(
+                f"No active service found for biller {PAYMENT_SERVICE_CODE}"
+            )
+        self.service_id = services[0]["id"]
+
+        topup = self.client.post(
+            "/api/wallet/topup",
+            headers=self.headers,
+            json={
+                "amount": PAYMENT_WALLET_FUNDING,
+                "description": "Load scenario funding",
+            },
+            name="Setup wallet funding",
+        )
+        if topup.status_code != 200:
+            raise RuntimeError(f"Load wallet funding failed: HTTP {topup.status_code}")
+
     @task
     def pay(self) -> None:
-        raise RuntimeError("PAYMENT_FLOW_READY is not yes; payment load is unavailable")
+        if PAYMENT_SERVICE_CODE == "ELECTROCO":
+            fields = {"meter_number": "10000001"}
+        elif PAYMENT_SERVICE_CODE == "AQUACO":
+            fields = {"subscriber_code": "20000001"}
+        else:
+            fields = {"phone_number": self.phone}
+        with self.client.post(
+            "/api/payments",
+            headers=self.headers,
+            json={
+                "idempotency_key": f"load-{uuid4().hex}",
+                "service_id": self.service_id,
+                "bill_reference": f"load-{uuid4().hex}",
+                "fields": fields,
+                "amount": PAYMENT_AMOUNT,
+            },
+            name="PayLink payment",
+            catch_response=True,
+        ) as response:
+            if response.status_code != 200:
+                if _is_business_rejection(response):
+                    response.success()
+                else:
+                    response.failure(f"HTTP {response.status_code}")
+                return
+            try:
+                payload = response.json()
+            except ValueError:
+                response.failure("Invalid payment response")
+                return
+            if not isinstance(payload, dict) or not payload.get("state"):
+                response.failure("Payment response has no state")
+
+
+def _is_business_rejection(response: Any) -> bool:
+    if response is None:
+        return False
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    failure_reason = payload.get("failure_reason")
+    if isinstance(failure_reason, str) and failure_reason.startswith(
+        ("LIMIT_OR_FRAUD", "INSUFFICIENT_FUNDS")
+    ):
+        return True
+    detail = payload.get("detail")
+    code = detail.get("code") if isinstance(detail, dict) else payload.get("code")
+    return code in {
+        "INSUFFICIENT_FUNDS",
+        "LIMIT_OR_FRAUD",
+        "DAILY_LIMIT_EXCEEDED",
+        "VELOCITY_EXCEEDED",
+    }
 
 
 def _percentile(values: list[float], percentile: float) -> float:
@@ -216,21 +337,30 @@ def _record_request(
     exception: Exception | None,
     **_: Any,
 ) -> None:
-    del request_type, name, response_length, response, context
+    del request_type, response_length, context
+    if SCENARIO == "payments" and name != "PayLink payment":
+        return
     if _STARTED_AT is None:
         return
     elapsed = time.perf_counter() - _STARTED_AT
     if not RAMP_SECONDS <= elapsed < RAMP_SECONDS + DURATION_SECONDS:
         return
-    global _WINDOW_REQUESTS, _WINDOW_FAILURES
+    global _WINDOW_REQUESTS, _WINDOW_FAILURES, _WINDOW_BUSINESS_REJECTIONS
     _WINDOW_REQUESTS += 1
-    _WINDOW_FAILURES += int(exception is not None)
+    business_rejection = _is_business_rejection(response)
+    _WINDOW_BUSINESS_REJECTIONS += int(business_rejection)
+    _WINDOW_FAILURES += int(exception is not None and not business_rejection)
     _WINDOW_LATENCIES.append(response_time)
 
 
 def _start_test(environment: Any, **_: Any) -> None:
     del environment
     global _STARTED_AT
+    if SCENARIO == "payments":
+        with urlopen("http://app:8000/openapi.json", timeout=5) as response:
+            paths = json.load(response).get("paths", {})
+        if "/api/payments" not in paths:
+            raise RuntimeError("PayLink payment routes are not ready")
     _STARTED_AT = time.perf_counter()
     if SCENARIO == "mocks":
         _post_behavior(
@@ -255,6 +385,8 @@ def _start_test(environment: Any, **_: Any) -> None:
         )
     elif SCENARIO == "events":
         _start_event_publisher()
+    elif SCENARIO == "payments":
+        _post_behavior("http://topupnet-mock:9003", {"mode": "normal"})
 
 
 def _stop_test(environment: Any, **_: Any) -> None:
@@ -284,6 +416,7 @@ def _stop_test(environment: Any, **_: Any) -> None:
                 "requests",
                 "achieved_requests_per_second",
                 "failures",
+                "business_rejections",
                 "failure_rate_percent",
                 "p50_ms",
                 "p95_ms",
@@ -301,6 +434,7 @@ def _stop_test(environment: Any, **_: Any) -> None:
                 "requests": request_count,
                 "achieved_requests_per_second": f"{achieved_rate:.2f}",
                 "failures": _WINDOW_FAILURES,
+                "business_rejections": _WINDOW_BUSINESS_REJECTIONS,
                 "failure_rate_percent": f"{failure_rate:.2f}",
                 "p50_ms": f"{p50:.2f}",
                 "p95_ms": f"{p95:.2f}",
@@ -312,7 +446,9 @@ def _stop_test(environment: Any, **_: Any) -> None:
         f"users={USER_COUNT}; target_rps={TARGET_RATE}; "
         f"per_user_rps={USER_THROUGHPUT:.2f}; "
         f"requests={request_count}; achieved_rps={achieved_rate:.2f}; "
-        f"failures={_WINDOW_FAILURES}; failure_rate={failure_rate:.2f}%; "
+        f"failures={_WINDOW_FAILURES}; "
+        f"business_rejections={_WINDOW_BUSINESS_REJECTIONS}; "
+        f"failure_rate={failure_rate:.2f}%; "
         f"p50={p50:.2f}ms; p95={p95:.2f}ms; p99={p99:.2f}ms"
     )
     print(f"Summary CSV: {summary_path}")
@@ -322,9 +458,6 @@ if DURATION_SECONDS < 1:
     raise ValueError("DURATION_SECONDS must be positive")
 if SCENARIO not in {"mocks", "events", "payments"}:
     raise ValueError(f"Unsupported SCENARIO: {SCENARIO}")
-if SCENARIO == "payments" and os.getenv("PAYMENT_FLOW_READY") != "yes":
-    raise RuntimeError("PAYMENT_FLOW_READY=no; use mocks or events")
-
 events.request.add_listener(_record_request)
 events.test_start.add_listener(_start_test)
 events.test_stop.add_listener(_stop_test)

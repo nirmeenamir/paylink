@@ -1,9 +1,16 @@
 # PayLink load harness
 
 The harness defines mock-biller, RabbitMQ-event and payment user classes. Set
-`SCENARIO=mocks` or `SCENARIO=events`; `SCENARIO=payments` is rejected while
-`PAYMENT_FLOW_READY=no`. Mock-biller results are component-level evidence only.
-They do not measure the PayLink payment path.
+`SCENARIO=mocks`, `SCENARIO=events` or `SCENARIO=payments`. The payment scenario
+checks that OpenAPI exposes `/api/payments`, then registers and authenticates
+users, looks up a biller service, funds each wallet and submits unique payment
+requests through the API. Business-rule rejections are counted separately from
+request errors. Mock-biller results are component-level evidence only; they do
+not measure the PayLink payment path.
+
+The image does not include `config/`; for local runs, mount it read-only at
+`/app/config` in the app and both workers using a temporary Compose override.
+The exact isolated-stack override is shown in [the demo flow](../../docs/demo-flow.md).
 
 `USER_COUNT` defaults to `TARGET_RATE`. Each user's
 `constant_throughput` is `TARGET_RATE / USER_COUNT`: 100 users at a target rate
@@ -28,12 +35,14 @@ repository at `/workspace` and set `PYTHONPATH=/workspace`. Set
 fast AquaCo mode. Without it, the harness leaves AquaCo's configured normal
 delay unchanged.
 
-Example from Windows PowerShell after Compose services are healthy:
+Example from Windows PowerShell after the isolated `paylink-load` Compose
+services are healthy:
 
 ```powershell
 $env:AQUACO_FAST = "true"
-docker compose up -d --build
-docker run --rm --network paylink_default `
+Remove-Item Env:RABBITMQ_URL -ErrorAction SilentlyContinue
+docker compose -p paylink-load up -d --build
+docker run --rm --network paylink-load_default `
   -v "${PWD.Path}:/workspace" -w /workspace `
   -e PYTHONPATH=/workspace -e EVIDENCE_DIR=/workspace/docs/nfr/evidence `
   -e SCENARIO=mocks -e TARGET_RATE=100 -e DURATION_SECONDS=60 `
@@ -45,10 +54,18 @@ For `events`, set `SCENARIO=events` and `--csv .../events`. After the run,
 measure queue drain time by polling:
 
 ```powershell
-docker compose exec -T rabbitmq rabbitmqctl list_queues name messages
+docker compose -p paylink-load exec -T rabbitmq rabbitmqctl list_queues name messages
 ```
 
 Wait until `notifications.payment_events` reports zero messages and record the
 elapsed time. The CSV output includes Locust's stats, full history, failures and
-the summary for the measured window. The summary contains request rate, failure
-rate and p50/p95/p99 latency. All identifiers and recipient fields are synthetic.
+the summary for the measured window. The summary contains request rate, business
+rejections, failure rate and p50/p95/p99 latency. For `SCENARIO=payments`, use
+the mock's compatible service and amount (the default is ElectroCo, meter
+`10000001`, amount `350.00`). All identifiers and recipient fields are synthetic.
+
+Isolated cleanup only:
+
+```powershell
+docker compose -p paylink-load down -v --remove-orphans
+```

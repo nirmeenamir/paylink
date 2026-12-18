@@ -25,7 +25,8 @@ NotificationService -> NotificationService : SMS status = UNDELIVERED (payment s
 ```
 
 The current ADR decision is to publish payment events after commit and let a separate
-Notifications worker handle delivery. The Payment publisher is not wired yet.
+Notifications worker handle delivery. Payment initiation and biller-result processing
+now use the shared publisher; the app's dependency provides the RabbitMQ publisher.
 
 ## AI refactoring prompt and answer
 
@@ -45,7 +46,8 @@ prompt log has no recorded Notifications Observer prompt/answer to quote.
   idempotency is needed; duplicates can still reach the consumer.
 - `InMemoryEventPublisher` implements the `publish` method and provides `subscribe` for
   in-process handlers. `RabbitMqEventPublisher` implements the same `EventPublisher`
-  interface for broker publishing. Payment currently calls neither publisher.
+  interface for broker publishing. Payment publishes registered result events through
+  the broker publisher after its database transaction commits.
 - There is no outbox. A process failure after the payment commit and before a future
   publish call can lose the notification event. The publisher interface has no ordering
   contract, so consumers should not assume ordered completion across concurrent work.

@@ -33,6 +33,7 @@ from src.shared.broker.consumer import MessageAction, consume_queue, decide_mess
 from src.shared.broker.publisher import RabbitMqEventPublisher
 from src.shared.broker.serialization import DeserializationError
 from src.shared.broker.topology import RECONCILIATION_QUEUE
+from src.shared.events import EventPublisher
 
 logger = logging.getLogger("paylink.workers.reconciliation")
 SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
@@ -65,6 +66,8 @@ async def process_reconciliation_request(
     payload: bytes | str,
     session_factory: SessionFactory,
     source: SettlementSource,
+    *,
+    publisher: EventPublisher | None = None,
 ) -> None:
     biller_code, day = parse_reconciliation_request(payload)
     csv_text = await source.fetch(biller_code, day)
@@ -72,7 +75,7 @@ async def process_reconciliation_request(
         try:
             service = ReconciliationService(
                 directory=SqlPaymentDirectory(session),
-                resolver=SqlPaymentResolver(session),
+                resolver=SqlPaymentResolver(session, publisher=publisher),
                 repository=SqlReconciliationRepository(session),
             )
             await service.run(biller_code, day, csv_text)
@@ -88,11 +91,17 @@ async def handle_reconciliation_message(
     source: SettlementSource,
     *,
     action: ReconciliationAction | None = None,
+    publisher: EventPublisher | None = None,
 ) -> None:
     biller_code, day = parse_reconciliation_request(body)
     logger.info("Processing reconciliation request type=reconciliation.requested")
     if action is None:
-        await process_reconciliation_request(body, session_factory, source)
+        await process_reconciliation_request(
+            body,
+            session_factory,
+            source,
+            publisher=publisher,
+        )
     else:
         await action(biller_code, day)
 
@@ -103,6 +112,7 @@ async def reconciliation_message_action(
     source: SettlementSource,
     *,
     action: ReconciliationAction | None = None,
+    publisher: EventPublisher | None = None,
 ) -> MessageAction:
     async def handler(payload: bytes) -> None:
         await handle_reconciliation_message(
@@ -110,6 +120,7 @@ async def reconciliation_message_action(
             session_factory,
             source,
             action=action,
+            publisher=publisher,
         )
 
     return await decide_message(body, handler)
@@ -202,7 +213,12 @@ async def run_worker() -> None:
     source = HttpSettlementSource(get_biller_settings(), source_client)
 
     async def request_handler(body: bytes) -> None:
-        await handle_reconciliation_message(body, AsyncSessionLocal, source)
+        await handle_reconciliation_message(
+            body,
+            AsyncSessionLocal,
+            source,
+            publisher=publisher,
+        )
 
     consumer = asyncio.create_task(
         consume_queue(

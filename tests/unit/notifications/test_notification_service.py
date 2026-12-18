@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import replace
 from uuid import UUID, uuid4
 
@@ -278,6 +279,42 @@ def test_recipient_email_is_none_when_event_has_no_email() -> None:
 
     recipient, _, _ = senders[NotificationChannel.SMS].calls[0]
     assert recipient.email is None
+
+
+@pytest.mark.parametrize("address", [None, "", " \t "])
+def test_missing_email_skips_channel_without_attempt_or_retry(
+    address: str | None,
+) -> None:
+    service, repository, senders, sleep = _setup()
+    event = replace(_event(), customer_email=address)
+
+    asyncio.run(service.handle(event))
+
+    assert repository.row_for(NotificationChannel.EMAIL) is None
+    assert senders[NotificationChannel.EMAIL].calls == []
+    assert sleep.delays == []
+    assert repository.row_for(NotificationChannel.SMS) is not None
+    assert repository.row_for(NotificationChannel.PUSH) is not None
+
+
+@pytest.mark.parametrize("address", [None, "", " \t "])
+def test_missing_phone_skips_channel_without_attempt_or_retry(
+    address: str | None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    service, repository, senders, sleep = _setup()
+    event = replace(_event(), customer_phone=address)
+
+    asyncio.run(service.handle(event))
+
+    assert repository.row_for(NotificationChannel.SMS) is None
+    assert senders[NotificationChannel.SMS].calls == []
+    assert sleep.delays == []
+    assert repository.row_for(NotificationChannel.PUSH) is not None
+    assert repository.row_for(NotificationChannel.EMAIL) is not None
+    assert not [
+        record for record in caplog.records if record.levelno >= logging.ERROR
+    ]
 
 
 def test_payment_failed_uses_failure_template_and_renders_reason() -> None:
