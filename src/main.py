@@ -6,6 +6,7 @@ from src.biller_integration.routes import callback_router
 from src.fees.routes import fees_router
 from src.identity.routes import identity_router
 from src.shared.error_handlers import register_error_handlers
+from src.wallet import wallet_router
 
 app = FastAPI(title="PayLink")
 register_error_handlers(app)
@@ -20,3 +21,4 @@ app.include_router(identity_router)
 app.include_router(fees_router)
 app.include_router(catalog_router)
 app.include_router(callback_router)
+app.include_router(wallet_router)

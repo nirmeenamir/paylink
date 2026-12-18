@@ -23,7 +23,11 @@ async def top_up_wallet(
     token: CurrentUser,
     db: SessionDB,
 ) -> LedgerEntryResponse:
-    return await service_top_up_wallet(db, token, data.amount, data.description)
+    entry = await service_top_up_wallet(
+        db, token, data.amount, description=data.description
+    )
+    await db.commit()
+    return entry
 
 
 __all__ = ["wallet_router"]
