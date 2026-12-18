@@ -12,11 +12,12 @@ from src.core.clock import SystemClock
 from src.core.database import Base
 from src.shared.money import Money, MoneyType
 
-from .domain.enums import PaymentStatus
+from .domain.enums import PaymentStatus, RefundRequestStatus
 
 _clock = SystemClock()
 
 _payment_status = Enum(PaymentStatus, name="payment_status")
+_refund_request_status = Enum(RefundRequestStatus, name="refund_request_status")
 
 
 class Payment(Base):
@@ -100,9 +101,47 @@ class IdempotencyRecord(Base):
     )
 
 
+class RefundRequestModel(Base):
+    __tablename__ = "refund_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    payment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("payments.id"), index=True, nullable=False
+    )
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id"), index=True, nullable=False
+    )
+    amount: Mapped[Money] = mapped_column(MoneyType(), nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[RefundRequestStatus] = mapped_column(
+        _refund_request_status,
+        default=RefundRequestStatus.PENDING,
+        server_default=RefundRequestStatus.PENDING.value,
+        nullable=False,
+    )
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=_clock.now,
+        server_default=func.now(),
+        nullable=False,
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("users.id"), nullable=True
+    )
+    decision_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    refund_ledger_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, nullable=True
+    )
+
+
 __all__ = [
     "IdempotencyRecord",
     "Payment",
     "PaymentStatus",
     "PaymentStatusHistory",
+    "RefundRequestModel",
+    "RefundRequestStatus",
 ]

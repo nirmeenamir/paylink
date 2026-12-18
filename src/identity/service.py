@@ -130,7 +130,7 @@ async def register(
             access_token=create_token(user.id, user.role),
             token_type="bearer",
         )
-        wallet.create_for_user(session, user.id)
+        await wallet.create_for_user(session, user.id)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -175,6 +175,11 @@ async def login(
         token_type="bearer",
     )
     return token, UserResponse.model_validate(user, from_attributes=True)
+
+
+async def get_user_by_id(session: AsyncSession, user_id: UUID) -> ReadUser:
+    user = await _load_user(session, user_id)
+    return ReadUser.model_validate(user, from_attributes=True)
 
 
 async def get_user(

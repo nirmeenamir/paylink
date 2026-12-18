@@ -377,6 +377,15 @@ async def get_payable_service(session: AsyncSession, service_id: UUID) -> Payabl
         fields=tuple(f.to_domain() for f in await _fields(session, row.id)),
     )
 
+async def get_biller_code(session: AsyncSession, service_id: UUID) -> str:
+    """The biller code for an existing service, regardless of its current
+    availability. Used when reporting on payments already in progress."""
+    row = await _service(session, service_id)
+    biller_row = await session.get(BillerModel, row.biller_id)
+    if biller_row is None:
+        raise NotFoundError("Biller not found", code="BILLER_NOT_FOUND")
+    return biller_row.code
+
 def check_payment_input(
     payable: PayableService, amount: Money, values: Mapping[str, str]
 ) -> None:
