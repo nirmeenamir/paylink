@@ -45,6 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TEST_DATABASE_URL: postgresql+psycopg://paylink:paylink@localhost:5432/paylink_test
+      RABBITMQ_URL: amqp://paylink:paylink@localhost:5672/
     services:
       postgres:
         image: postgres:16-alpine
@@ -56,6 +57,18 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U paylink -d paylink"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3.13-management-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: paylink
+          RABBITMQ_DEFAULT_PASS: paylink
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
