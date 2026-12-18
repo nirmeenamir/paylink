@@ -108,6 +108,9 @@ services:
       context: .
       dockerfile: mocks/Dockerfile
     command: ["uvicorn", "mocks.electroco.app:app", "--host", "0.0.0.0", "--port", "9001"]
+    environment:
+      ELECTROCO_V2_SECRET: ${ELECTROCO_V2_SECRET:-change_me_dev_only}
+      ELECTROCO_V2_CHECK_TIMESTAMP: ${ELECTROCO_V2_CHECK_TIMESTAMP:-true}
     ports:
       - "127.0.0.1:9001:9001"
     healthcheck:
