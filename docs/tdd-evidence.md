@@ -1,3 +1,8 @@
+---
+id: tdd-evidence
+aliases: []
+tags: []
+---
 # TDD evidence
 
 Brief section 4 (Phase 2, item 2): for at least 3 features the commit history must show
@@ -13,7 +18,7 @@ Rules for the team:
 | 1 | Fee strategies, promotion and commission | Habiba | `f908a03` | `36c79f6` | `f27745e` |
 | 2 | Fraud chain (daily limit, velocity, blocked account) | Habiba | `8ab9394` | `1904907` | `0230480` |
 | 3 | Admin edits fees, limits and promotions with audit | Habiba | `6acd830` | `91fa1c5` | `a3c2976` |
-| 4 | TODO (Abdallah) | Abdallah | TODO | TODO | TODO |
+| 4 | Identity accounts: security, registration, blocking and routes | Abdallah | `675668d` | `16fed15` | `f3b4264` |
 | 5  | Notification service (retry 3 times, then UNDELIVERED; idempotent per event and channel)                | Nirmeen         | `365702d`     | `1ae07c0`     | `27c45e3`     |
 | 6 | Commissions table, repository and commission service | Habiba | `7bc1ab1` | `54be3da` | `76802c5` |
 | 7 | Fees admin routes (limits, fee rules, promotions) | Habiba | `4c60796` | `df17c60` | `b587d73` |
@@ -25,6 +30,8 @@ Rules for the team:
 | 13 | Fee tables, SQL repositories, level names and migration | Habiba | `3f7fdb5` | `969305e` | `b09740f` |
 | 14 | Fraud identity accounts adapter | Habiba | `dfd2a1c` | `29d12c3` | `f72e098` |
 | 15 | CommissionService totals and public export (sum_for_payments, build_commission_service) | Habiba | `4a1506c` | `a7b0f09` | `c03f7c1` |
+| 16 | Wallet ledger service and routes | Abdallah | `27f7400` | `dac5cd9` | `c9d7227` |
+| 17 | Payment domain, services, routes and hard cases | Abdallah | `c785fcf` | `3208774` | `5440ec5` |
 
 ## 1. Fee strategies, promotion and commission
 
@@ -114,7 +121,16 @@ Result: `90 passed` (52 existing and 38 new).
 
 Coverage: `config.py` 100%, `admin.py` 90%.
 
-## 4. TODO (Abdallah)
+## 4. Identity accounts: security, registration, blocking and routes
+
+- Tests: `tests/unit/identity/security_test.py`, `tests/unit/identity/service_test.py`, `tests/unit/identity/router_test.py`.
+- Code: `src/identity/` (`security.py`, `service.py`, `routes.py`, `dependency.py`, `schema.py`).
+
+**Red** (`675668d`): unit tests for the identity service and security layer were added while the service operations were unfinished. The red run failed on the unimplemented operations with `NotImplementedError`. The follow-up red commit `a580b72` records all tests in `service_test.py` failing.
+
+**Green** (`16fed15`): the identity service was completed and all identity tests passed. The intermediate commit `9431216` first made the registration tests pass. After the routes were finished, `docs/prompt-log.md` records 92 identity tests passing.
+
+**Refactor** (`f3b4264`): labelled `feat/identity(refactor)`. Adds audit logging to both the block and unblock services, including the audit entry, actor and supplied reason, with updated service tests.
 
 ## 5. Notification service
 
@@ -363,3 +379,25 @@ ERROR tests/unit/fees/test_fee_wiring.py
 - The empty-list check stayed in `CommissionService.total_for_payments` only; the SQL repository sums the given ids.
 
 Full unit suite: `1233 passed, 1 skipped`; `ruff check .` clean.
+
+## 16. Wallet ledger service and routes
+
+- Tests: `tests/unit/wallet/conftest.py`, `tests/unit/wallet/test_service.py`, `tests/unit/wallet/test_routes.py`.
+- Code: `src/wallet/models.py`, `src/wallet/service.py`, `src/wallet/routes.py`, `src/wallet/schema.py`.
+
+**Red** (`27f7400`): the wallet service tests were added before the service implementation. Running them produced 43 expected failures, all raised as `NotImplementedError` by the wallet service stubs.
+
+**Green** (`dac5cd9`): implemented the wallet service functions, including wallet creation, balances, top-up, hold, release, charge, commission, refund, and ledger-entry handling. Result: 43 wallet tests passed; full suite: 738 passed, 9 skipped, 1 xfailed.
+
+**Refactor** (`c9d7227`): labelled `refactor(wallet-ledger)`. Adds top-up audit logging, commits the top-up transaction in the wallet route, adds `list_entries_for_payment`, and adds route and service tests. Recorded Phase 1 result: `ruff check .` clean; 1223 unit tests passed, 1 skipped, 77 deselected.
+
+## 17. Payment domain, services, routes and hard cases
+
+- Tests: `tests/unit/payment/`, `tests/fakes/payment.py`, `tests/hard_cases/`, `tests/integration/test_nfr5_auditability.py`.
+- Code: `src/payment/domain/`, `src/payment/repository.py`, `src/payment/services/`, `src/payment/routes.py`, `src/payment/schema.py`.
+
+**Red** (`c785fcf`): added the payment domain, repository, service, route and hard-case tests with no implementation. Recorded result: payment unit suite 75 failed / 45 passed; hard cases HC1–HC4 and HC6 had 5 failures. All failures were from the intentional `NotImplementedError` stubs.
+
+**Green** (`3208774`): all unit tests of payment pass. Earlier `a8dc647` made the domain and two services pass; `d800c4b`, `92d9d8f` and `eecea8e` completed the remaining hard-case and CI fixes. `docs/prompt-log.md` also records 12 refund service tests passing after the refund implementation.
+
+**Refactor** (`5440ec5`): `refactor(payment): Fix Auditability gap for NFR-5`. Completes audit actor/reason coverage in initiation, callback and failed-release flows; persists commissions through the public Fees `CommissionService.record` interface; implements FR-20 support payment search and FR-28 daily totals reporting; removes the duplicate wallet router mount; and adds unit tests plus `tests/integration/test_nfr5_auditability.py`. Result: `ruff check .` clean; NFR-7 scan clean; 1258 unit tests passed, 85 deselected; 3 targeted integration tests passed.
