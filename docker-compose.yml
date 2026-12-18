@@ -16,7 +16,7 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-paylink}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-paylink}
     ports:
-      - "15672:15672"
+      - "127.0.0.1:15672:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 5s
@@ -51,6 +51,7 @@ services:
       retries: 20
 
   app:
+    image: paylink-app:${IMAGE_TAG:-latest}
     build: .
     env_file: .env
     environment:
@@ -67,6 +68,7 @@ services:
       retries: 5
 
   notifications-worker:
+    image: paylink-notifications-worker:${IMAGE_TAG:-latest}
     build: .
     command: ["python", "-m", "src.workers.notifications"]
     env_file: .env
@@ -84,6 +86,7 @@ services:
         condition: service_healthy
 
   reconciliation-worker:
+    image: paylink-reconciliation-worker:${IMAGE_TAG:-latest}
     build: .
     command: ["python", "-m", "src.workers.reconciliation"]
     env_file: .env
@@ -104,6 +107,7 @@ services:
         condition: service_healthy
 
   electroco-mock:
+    image: paylink-electroco-mock:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: mocks/Dockerfile
@@ -119,6 +123,7 @@ services:
       timeout: 5s
       retries: 10
   aquaco-mock:
+    image: paylink-aquaco-mock:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: mocks/Dockerfile
@@ -133,6 +138,7 @@ services:
       timeout: 5s
       retries: 10
   topupnet-mock:
+    image: paylink-topupnet-mock:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: mocks/Dockerfile
@@ -145,6 +151,7 @@ services:
       timeout: 5s
       retries: 10
   sms-mock:
+    image: paylink-sms-mock:${IMAGE_TAG:-latest}
     build:
       context: .
       dockerfile: mocks/Dockerfile

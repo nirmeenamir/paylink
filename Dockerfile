@@ -11,6 +11,7 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY alembic.ini ./
 COPY alembic ./alembic
+COPY config ./config
 COPY src ./src
 RUN useradd --create-home appuser
 USER appuser
