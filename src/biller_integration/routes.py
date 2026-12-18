@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,8 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.biller_integration.factory import build_default_factory
 from src.biller_integration.ports import PaymentCallbackPort
 from src.identity.dependency import SessionDB
+from src.payment.dependencies import get_event_publisher
 from src.payment.ports.biller import BillerAdapter, BillerResult
 from src.payment.services.processing import apply_biller_result
+from src.shared.events import EventPublisher
 
 callback_router = APIRouter(prefix="/callbacks", tags=["billers"])
 
@@ -24,16 +26,22 @@ def get_topupnet_adapter() -> BillerAdapter:
 class _PaymentServiceCallback:
     """Calls Payment's public service with the request's database session."""
 
-    def __init__(self, db: AsyncSession) -> None:
+    def __init__(self, db: AsyncSession, publisher: EventPublisher) -> None:
         self._db = db
+        self._publisher = publisher
 
     async def apply_biller_result(self, reference: str, result: BillerResult) -> Any:
-        return await apply_biller_result(self._db, reference, result)
+        return await apply_biller_result(
+            self._db, reference, result, publisher=self._publisher
+        )
 
 
-def get_payment_callback_handler(db: SessionDB) -> PaymentCallbackPort:
+def get_payment_callback_handler(
+    db: SessionDB,
+    publisher: Annotated[EventPublisher, Depends(get_event_publisher)],
+) -> PaymentCallbackPort:
     """How the endpoint reaches Payment (overridable in tests)."""
-    return _PaymentServiceCallback(db)
+    return _PaymentServiceCallback(db, publisher)
 
 
 Adapter = Depends(get_topupnet_adapter)
