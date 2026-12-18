@@ -10,3 +10,4 @@ critique, and the final code.
 |---|---|---|
 | Strategy | `src/fees/domain/strategies.py`, `src/fees/domain/config.py` (`_strategy`), `src/fees/domain/fee_rule.py` | [strategy.md](strategy.md) |
 | Chain of Responsibility | `src/fraud/domain/rule.py`, `src/fraud/domain/chain.py`, `src/fraud/domain/daily_limit.py`, `src/fraud/domain/velocity.py`, `src/fraud/domain/blocked_account.py`, `src/fraud/factory.py` | [chain-of-responsibility.md](chain-of-responsibility.md) |
+| Observer | `src/shared/events.py`, `src/payment/events.py`, `src/notifications/service.py`, `src/shared/broker/publisher.py`, `src/workers/notifications.py` | [observer.md](observer.md) |
