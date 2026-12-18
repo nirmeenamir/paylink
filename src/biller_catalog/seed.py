@@ -46,6 +46,15 @@ SEED_BILLERS: tuple[tuple[Biller, BillerService, tuple[ServiceField, ...]], ...]
             ),
         ),
     ),
+    (
+        Biller(code="NETCO", name="NetCo", protocol="BATCH"),
+        BillerService(name="Internet bill", min_amount=_MIN, max_amount=_MAX),
+        (
+            ServiceField(
+                "account_number", "Account number", validation_pattern=r"\d{8}"
+            ),
+        ),
+    ),
 )
 
 async def seed_catalog(session: AsyncSession) -> int:

@@ -326,20 +326,20 @@ async def test_check_payment_input_lists_the_bad_fields(session):
 
 # --- seed ----------------------------------------------------------------------------
 
-async def test_seed_adds_the_three_live_billers(session):
+async def test_seed_adds_the_four_billers(session):
     added = await seed_catalog(session)
 
     codes = (await session.scalars(select(BillerModel.code).order_by(BillerModel.code))).all()
-    assert added == 3
-    assert codes == ["AQUACO", "ELECTROCO", "TOPUPNET"]
-    assert len((await session.scalars(select(BillerServiceModel))).all()) == 3
-    assert len((await session.scalars(select(ServiceFieldModel))).all()) == 3
+    assert added == 4
+    assert codes == ["AQUACO", "ELECTROCO", "NETCO", "TOPUPNET"]
+    assert len((await session.scalars(select(BillerServiceModel))).all()) == 4
+    assert len((await session.scalars(select(ServiceFieldModel))).all()) == 4
 
 async def test_seed_can_run_again_without_duplicates(session):
     await seed_catalog(session)
 
     assert await seed_catalog(session) == 0
-    assert len((await session.scalars(select(BillerModel))).all()) == 3
+    assert len((await session.scalars(select(BillerModel))).all()) == 4
 
 async def test_seed_does_not_overwrite_an_admin_edit(session):
     await seed_catalog(session)
@@ -358,6 +358,15 @@ async def test_seeded_top_up_has_no_inquiry_and_a_phone_rule(session):
     assert top_up.fields[0].field_name == "phone_number"
     service_domain = next(s for b, s, f in SEED_BILLERS if b.code == "TOPUPNET")
     assert service_domain.has_inquiry is False
+
+async def test_seeded_internet_service_has_an_account_number_field(session):
+    await seed_catalog(session)
+
+    internet = (await service.list_services(session, "NETCO", token=CUSTOMER))[0]
+
+    assert internet.name == "Internet bill"
+    assert internet.has_inquiry is True
+    assert [f.field_name for f in internet.fields] == ["account_number"]
 
 async def test_seeded_fields_match_what_the_adapters_expect(session):
     await seed_catalog(session)
