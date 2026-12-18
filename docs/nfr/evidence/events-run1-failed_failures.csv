@@ -1,0 +1,2 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+AMQP,publish PaymentCompleted,RuntimeError('Could not connect the load publisher to RabbitMQ'),3450,2026-12-18T10:42:58Z,2026-12-18T10:43:36Z
