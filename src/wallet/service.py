@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from src.identity.security import decode_token
 from src.shared.errors import BadRequestError, ConflictError, NotFoundError
 from src.shared.money import Money

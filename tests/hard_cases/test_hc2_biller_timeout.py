@@ -19,6 +19,7 @@ from tests.fakes.audit import RecordingAuditLog
 from tests.fakes.events import RecordingEventPublisher
 from tests.fakes.payment import FakeBillerProvider
 from tests.hard_cases.payment_support import (
+    TimeoutTransport,
     payment_request,
     seed_biller_service,
     token_for,
@@ -55,7 +56,10 @@ async def test_hc2_biller_timeout(
     adapter = ElectroCoAdapter(
         BASE_URL,
         timeout=10.0,
-        transport=httpx.ASGITransport(app=app),
+        transport=TimeoutTransport(
+            httpx.ASGITransport(app=app),
+            timeout=0.1,
+        ),
     )
     provider = FakeBillerProvider({"ELECTROCO": adapter})
     publisher = RecordingEventPublisher()

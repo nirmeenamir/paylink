@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
+import httpx2 as httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -24,6 +26,38 @@ from src.wallet.service import get_wallet
 
 async def noop_sleep(seconds: float) -> None:
     return None
+
+
+class TimeoutTransport(httpx.AsyncBaseTransport):
+    """Enforce a timeout around an ASGI transport.
+
+    ``httpx.ASGITransport`` awaits the app directly and ignores the client
+    timeout, so a delayed mock response would otherwise be treated as a late
+    success instead of a timeout.
+    """
+
+    def __init__(
+        self,
+        transport: httpx.AsyncBaseTransport,
+        *,
+        timeout: float,
+    ) -> None:
+        self._transport = transport
+        self._timeout = timeout
+
+    async def handle_async_request(
+        self, request: httpx.Request
+    ) -> httpx.Response:
+        try:
+            return await asyncio.wait_for(
+                self._transport.handle_async_request(request),
+                timeout=self._timeout,
+            )
+        except TimeoutError as exc:
+            raise httpx.ReadTimeout(
+                "Biller did not answer in time",
+                request=request,
+            ) from exc
 
 
 async def seed_biller_service(
