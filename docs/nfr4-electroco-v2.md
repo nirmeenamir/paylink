@@ -81,5 +81,5 @@ All checks passed!
 
 ## Notes
 
-- The ElectroCo mock in `mocks/electroco/app.py` still exposes only `/api/v1/...` endpoints; the v2 unit tests simulate the v2 server with `httpx2.MockTransport` following `docs/mock-contracts.md` section 4.
-- HC8 (new biller) is the other half of NFR-4; its hard-case test `tests/hard_cases/test_hc8_new_biller.py` is still a skipped skeleton.
+- The ElectroCo mock in `mocks/electroco/app.py` now exposes both `/api/v1/...` and `/api/v2/...` endpoints; `tests/integration/test_electroco_v2_mock.py` runs the real adapter against it.
+- HC8 (new biller) is the other half of NFR-4; its hard-case test `tests/hard_cases/test_hc8_new_biller.py` is implemented and no longer skipped.
