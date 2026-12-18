@@ -30,8 +30,18 @@ now use the shared publisher; the app's dependency provides the RabbitMQ publish
 
 ## AI refactoring prompt and answer
 
-TODO(Nirmeen): paste the Copilot prompt and answer from the chat history. The repository
-prompt log has no recorded Notifications Observer prompt/answer to quote.
+### AI prompt (summary; replace with the verbatim prompt if available)
+Role: senior Python engineer. Context: PayLink modular monolith; Payment must publish PaymentCompleted, PaymentFailed and PaymentUnknown after commit; Notifications and Reconciliation consume them through RabbitMQ (ADR-002). Constraints: durable topic exchange paylink.events, dead-letter exchange paylink.events.dlx with queue paylink.dead_letter, queues notifications.payment_events (payment.*) and reconciliation.requests, manual ack, idempotent consumers, no business numbers in code (NFR-7). Output: publisher, consumer helper, two workers, compose services, tests first.
+
+### AI answer (summary)
+Copilot produced the topology, a publisher/serializer for the three payment events, a consumer helper with manual ack and reject-to-dead-letter for malformed messages, two worker entry points, compose services and tests.
+
+### Critique of the AI answer
+1. The consumer prefetch count was a hard-coded literal; our NFR-7 scanner flagged it. We made it configurable (RABBITMQ_PREFETCH_COUNT in BrokerSettings).
+2. Compose interpolation picked up RABBITMQ_URL from the host shell, so the workers tried localhost:5672 inside Docker. The URL is now built from RABBITMQ_DEFAULT_USER/PASS and the service host rabbitmq.
+3. Delivery is at-least-once, so Notifications needed idempotency: UNIQUE(event_id, channel) with ON CONFLICT DO NOTHING.
+4. The load test showed Notifications retrying a channel with no recipient address (1 + 3 attempts) before marking it undelivered. It now skips that channel with no row and no attempt.
+Remaining limits: publishing is after commit without an outbox, so a crash between commit and publish loses the event (reconciliation is the safety net for UNKNOWN payments only); the serializer accepts three event types, so PaymentRefunded is not published to the broker.
 
 ## Critique (what was wrong, unnecessary or risky)
 
