@@ -45,25 +45,26 @@ Commands:
 | Criterion / test | Measured result | Verdict |
 |---|---|---|
 | Healthy biller adapters during an unavailable biller | 2 down-biller cases; 60 successful healthy-biller results per case; AquaCo case completed before its 0.5-second simulated delay | PASS at adapter level |
-| Unavailable biller becomes persisted `UNKNOWN` after 10 seconds and funds remain held | No payment orchestration, wallet hold, or payment HTTP route was exercised | NOT MEASURED |
+| Unavailable biller becomes persisted `UNKNOWN` after 10 seconds and funds remain held | Not exercised by this file (adapter-level); covered by `tests/hard_cases/test_hc2_biller_timeout.py::test_hc2_biller_timeout` | NOT MEASURED here (covered by HC2) |
 | SMS outage does not raise from `NotificationService.handle()` | Handle returned; SMS notification was `UNDELIVERED` after 4 attempts | PASS at notification-service level |
-| Payment completes while SMS is unavailable | HC5 verifies the payment subscriber callback is invoked before notification handling; the complete HTTP payment path is not available | NOT MEASURED end-to-end |
-| NFR test suite | 3 passed | PASS for the tests above, not for unmeasured payment-level criteria |
+| Payment completes while SMS is unavailable | HC5 verifies the payment subscriber callback is invoked before notification handling; the HTTP payment path is exercised in `docs/demo-flow.md` | PASS at HC5 level; HTTP path in the demo flow |
+| NFR-3 test suite | 3 passed | PASS for the tests above, not for unmeasured payment-level criteria |
 | HC5 suite | 3 passed | PASS for HC5 assertions |
 
-`PAYMENT_FLOW_READY=no`: registration/login routes are mounted, but registration
-calls `wallet.create_for_user` without awaiting it. The wallet top-up route
-exists but its router is not mounted. The payment inquiry and payment routes
-raise `NotImplementedError`, and `payment_router` is not mounted. The three
-biller adapters can be imported and called directly, but no HTTP payment path
-reaches them.
+`PAYMENT_FLOW_READY=yes` since PR #91 and PR #94: registration/login, wallet
+top-up and the payment inquiry/payment/refund routes are mounted and
+implemented, and the full payment path runs through the HTTP API (see
+`docs/demo-flow.md` and `docs/nfr/nfr-2-performance.md`). The NFR-3 tests in
+this file still exercise the adapters and `NotificationService` in-process.
 
 ## Limitations
 
 The biller tests are adapter-level and in-process. The AquaCo delay is 0.5
-seconds, not the requirement's 10-second payment timeout. The tests do not
-prove that a payment transitions to `UNKNOWN`, that funds remain held, or that
-a complete payment succeeds during an SMS outage. No real network latency or
+seconds, not the requirement's 10-second payment timeout. The tests in this
+file do not prove at this level that a payment transitions to `UNKNOWN`, that
+funds remain held, or that a complete payment succeeds during an SMS outage;
+those payment-level paths are covered by the hard cases (HC2, HC3, HC5), the
+integration event-flow test and `docs/demo-flow.md`. No real network latency or
 external provider was measured.
 
 **Owner/Reviewer: Nirmeen / Habiba**
