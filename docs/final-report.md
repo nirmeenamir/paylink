@@ -3,10 +3,13 @@
 **Year Work Project · Phase 2 · 18 December 2026**
 
 PayLink is a bill-payment and wallet backend (Python 3.12, FastAPI, PostgreSQL,
-RabbitMQ, Docker Compose). Customers register, fund a wallet, pay electricity,
-water and internet bills and mobile top-ups through three billers (ElectroCo,
-AquaCo, TopUpNet), and receive SMS, push and e-mail notifications. A nightly
-reconciliation worker compares PayLink records with biller settlement files.
+RabbitMQ, Docker Compose). Customers register, fund a wallet, pay electricity
+and water bills and mobile top-ups through three live billers (ElectroCo,
+AquaCo, TopUpNet), and receive SMS, push and e-mail notifications. The catalog
+also seeds a NETCO "Internet bill" service with its tiered fee rule, but there
+is no NetCo adapter or mock yet, so internet payment is not wired end to end
+(see Known limitations). A nightly reconciliation worker compares PayLink
+records with biller settlement files.
 
 **Team and roles**
 
@@ -17,9 +20,9 @@ reconciliation worker compares PayLink records with biller settlement files.
 | Nirmeen | Notifications (`src/notifications/`) + Reconciliation (`src/reconciliation/`) | Quality and DevOps co-lead (DevOps/runtime) |
 | Habiba | Fees and Commissions (`src/fees/`) + Fraud Checks (`src/fraud/`) | Quality and DevOps lead (testing/quality); compiled this report |
 
-**Repository state:** `main` at `484b790`; 328 commits; 36 REST endpoints in
-OpenAPI; 18 database tables in 15 Alembic migrations with a single head
-(`c3d4e5f6a7b8`); CI green (run `50310192685`).
+**Repository state:** `main` at `e4a06c7` (after PR #101); 332 commits; 36 REST
+endpoints in OpenAPI; 18 database tables in 15 Alembic migrations with a single
+head (`c3d4e5f6a7b8`); CI green (run `50332175637`).
 
 ---
 
@@ -268,8 +271,9 @@ applies migrations and seeds the catalog and fee rules on startup.
 `8090838`); rollback demo
 `https://github.com/nirmeenamir/paylink/actions/runs/50295367817` (simulated
 failure rolled back to `4b85797`, health `GET /health = 200`, workers healthy
-with 0 restarts); latest main CI run `50310192685` (`484b790`) all jobs
-success.
+with 0 restarts); latest main CI run `50332175637` (`e4a06c7`) all jobs
+success (the `deploy-manual` run `50334777381` is the intentional
+simulate-failure rollback demo and is expected to report failure).
 
 **Deployment comparison (one page, `docs/deployment-comparison.md`):** local
 Compose (no separate cloud charge, single machine, no failover) vs one EC2
@@ -294,24 +298,24 @@ against it.
 
 ## 5. Lessons about AI
 
-Numbers from `docs/prompt-log.md` (61 entries: 13 in Phase 1, 48 in Phase 2;
+Numbers from `docs/prompt-log.md` (62 entries: 13 in Phase 1, 49 in Phase 2;
 the brief asks for at least 5 new entries and at least 5 rejected or fixed
 answers).
 
-**Phase 2 prompt log: 48 entries**
+**Phase 2 prompt log: 49 entries**
 
 | Verdict | Entries |
 |---|---|
 | Accepted as proposed | 15 |
 | Accepted with fixes (`Accepted/Fixed`) | 5 |
-| Fixed after review | 13 |
+| Fixed after review | 14 |
 | Rejected (`Rejected`, `Rejected/Fixed`) | 3 |
 | Pending team review | 12 |
 
-Entries whose verdict includes a fix or a rejection: **25 of 48 (52 %)**.
-Authors: Nirmeen 19, Abdallah 16, Habiba 10, Sama 3. Tools: opencode
+Entries whose verdict includes a fix or a rejection: **26 of 49 (53 %)**.
+Authors: Nirmeen 20, Abdallah 16, Habiba 10, Sama 3. Tools: opencode
 (`deepseek-v4.1-flash-free`) 16, Claude Code (`deepseek-v4.1-flash`) 10,
-GitHub Copilot Agent mode 9, Copilot SDK 9, Claude (Sonnet 5.5) 3, Claude chat
+GitHub Copilot Agent mode 10, Copilot SDK 9, Claude (Sonnet 5.5) 3, Claude chat
 1.
 
 **Where AI helped**
@@ -383,9 +387,14 @@ Documented in `docs/known-issues.md`:
   event until the registry is extended.
 - **No transactional outbox:** events are published after the database commit;
   a crash between commit and publish can lose an event.
+- **Internet (NetCo):** the catalog seeds a NETCO "Internet bill" service and
+  its tiered fee rule, but there is no NetCo adapter or mock, and the biller
+  factory registers only ELECTROCO, AQUACO and TOPUPNET, so internet payment
+  is not wired end to end.
 - **FR-13:** the automatic 1/5/15-minute re-query loop for `UNKNOWN` payments
-  is not implemented; `UNKNOWN` is resolved by late callback, a status query,
-  or reconciliation.
+  is not implemented (recorded in `docs/module-cards/payment.md` and
+  `docs/known-issues.md`); `UNKNOWN` is resolved by late callback, a status
+  query, or reconciliation.
 - **Deployment:** local self-hosted runner on a laptop; rollback restores
   images only (no migration downgrade); `.env.example` holds development
   credentials only.
