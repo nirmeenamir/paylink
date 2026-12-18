@@ -89,6 +89,7 @@ package "biller_catalog" {
   class BillerService {
     - id : UUID
     - biller_id : UUID
+    - has_inquiry : bool
     - name : str
     - min_amount : Decimal
     - max_amount : Decimal
@@ -101,6 +102,7 @@ package "biller_catalog" {
     - field_name : str
     - field_label : str
     - is_required : bool
+    - validation_pattern: str
   }
 
   enum BillerCode {

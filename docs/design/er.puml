@@ -1,10 +1,10 @@
 @startuml PayLink_ER_Diagram
-' PayLink — Phase 1 ER Diagram (persisted tables only)
+' PayLink — Phase 2 ER Diagram (persisted tables only)
 ' Source of truth: docs/design/class.puml + Naming Dictionary §03-§05, §10
 ' Enum strategy: Option B — native PostgreSQL enum types (no lookup tables).
 ' BillerCode is deliberately a varchar on `billers` (dynamic billers, §10).
 
-title PayLink — ER Diagram (Phase 1)
+title PayLink — ER Diagram (Phase 2)
 
 hide circle
 left to right direction
@@ -113,6 +113,28 @@ entity "idempotency_records" as idempotency_records {
   * payment_id : uuid <<UQ>> <<FK>>
   * response_snapshot : jsonb
 }
+
+entity "refund_requests" as refund_requests {
+  * id : uuid <<PK>>
+  --
+  * payment_id : uuid <<FK>>
+  * customer_id : uuid <<FK>>
+  * amount : money
+  * reason : varchar(255)
+  * status : refund_request_status = 'PENDING'
+  * requested_at : timestamptz = now()
+  reviewed_at : timestamptz
+  reviewer_id : uuid <<FK>>
+  decision_reason : varchar(255)
+  refund_ledger_entry_id : uuid
+}
+
+note bottom of refund_requests
+  payment_id and customer_id are indexed.
+  reviewer_id references users.id.
+  refund_ledger_entry_id is a logical reference
+  without a foreign key constraint.
+end note
 
 ' ===================== fees_commissions =====================
 
