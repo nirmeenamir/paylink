@@ -79,8 +79,10 @@ async def consume_queue(
     channel: AbstractChannel,
     queue_name: str,
     handler: MessageHandler,
+    *,
+    prefetch_count: int,
 ) -> None:
-    await channel.set_qos(prefetch_count=10)
+    await channel.set_qos(prefetch_count=prefetch_count)
     queue = await channel.get_queue(queue_name)
     async with queue.iterator() as iterator:
         async for message in iterator:

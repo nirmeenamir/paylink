@@ -195,8 +195,9 @@ def _install_shutdown_signals(stop: asyncio.Event) -> None:
 async def run_worker() -> None:
     stop = asyncio.Event()
     _install_shutdown_signals(stop)
-    connection, channel = await connect_with_retry(get_broker_settings().rabbitmq_url)
-    publisher = await connect_publisher_with_retry(get_broker_settings().rabbitmq_url)
+    settings = get_broker_settings()
+    connection, channel = await connect_with_retry(settings.rabbitmq_url)
+    publisher = await connect_publisher_with_retry(settings.rabbitmq_url)
     source_client = httpx.AsyncClient()
     source = HttpSettlementSource(get_biller_settings(), source_client)
 
@@ -204,7 +205,12 @@ async def run_worker() -> None:
         await handle_reconciliation_message(body, AsyncSessionLocal, source)
 
     consumer = asyncio.create_task(
-        consume_queue(channel, RECONCILIATION_QUEUE, request_handler)
+        consume_queue(
+            channel,
+            RECONCILIATION_QUEUE,
+            request_handler,
+            prefetch_count=settings.rabbitmq_prefetch_count,
+        )
     )
     scheduler = asyncio.create_task(
         _daily_scheduler(

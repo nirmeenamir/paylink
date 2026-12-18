@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +15,11 @@ class BrokerSettings(BaseSettings):
     )
 
     rabbitmq_url: str = "amqp://paylink:paylink@rabbitmq:5672/"
+    rabbitmq_prefetch_count: int = Field(
+        default=1,
+        validation_alias="RABBITMQ_PREFETCH_COUNT",
+        gt=0,
+    )
 
 
 @lru_cache(maxsize=1)

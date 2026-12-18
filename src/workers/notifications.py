@@ -121,6 +121,7 @@ async def run_worker() -> None:
                         AsyncSessionLocal,
                         client,
                     ),
+                    prefetch_count=settings.rabbitmq_prefetch_count,
                 )
             )
             await stop.wait()
