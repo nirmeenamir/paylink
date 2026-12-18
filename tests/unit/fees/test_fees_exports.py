@@ -27,6 +27,8 @@ REQUIRED = {
     "FeeRule",
     "calculate_commission",
     "build_fee_service",
+    "CommissionService",
+    "build_commission_service",
 }
 
 

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from src.fees.domain.config import FeeRuleConfig, LimitConfig
+from src.shared.money import Money
 
 if TYPE_CHECKING:
     from src.fees.domain.config import CommissionConfig
@@ -40,6 +41,7 @@ class InMemoryLimitConfigRepository:
 class InMemoryCommissionRepository:
     def __init__(self, configs: list[CommissionConfig] | None = None) -> None:
         self.saved: list[CommissionConfig] = []
+        self.sum_calls: list[list[UUID]] = []
         self._by_payment: dict[UUID, CommissionConfig] = {
             c.payment_id: c for c in configs or []
         }
@@ -50,3 +52,12 @@ class InMemoryCommissionRepository:
     async def save(self, config: CommissionConfig) -> None:
         self.saved.append(config)
         self._by_payment[config.payment_id] = config
+
+    async def sum_for_payments(self, payment_ids: list[UUID]):
+        self.sum_calls.append(list(payment_ids))
+        total = Money.zero()
+        for payment_id in payment_ids:
+            record = self._by_payment.get(payment_id)
+            if record is not None:
+                total = total + record.amount
+        return total

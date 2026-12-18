@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 
-from src.fees import FeeService, build_fee_service
+from src.fees import CommissionService, FeeService, build_commission_service, build_fee_service
 from src.fees.domain.admin import FeeAdminService
 from src.fees.models import FeeRuleModel, FeeType, LimitConfigModel
 from src.fees.repository import SqlFeeRuleRepository, SqlLimitConfigRepository
@@ -76,3 +76,23 @@ async def test_an_admin_change_is_used_by_the_same_service(db_session, seeded):
     )
 
     assert await service.daily_limit_for("basic") == Money("6000.00")
+
+
+async def test_build_commission_service_reads_the_configured_rate(db_session):
+    service = build_commission_service(db_session)
+
+    assert isinstance(service, CommissionService)
+    record = await service.record(
+        payment_id=uuid4(), agent_id=uuid4(), fee=Money("2.50")
+    )
+    assert record.amount == Money("1.00")
+
+
+async def test_build_commission_service_stores_a_row_for_the_payments(db_session):
+    service = build_commission_service(db_session)
+    payment_id = uuid4()
+
+    await service.record(payment_id=payment_id, agent_id=uuid4(), fee=Money("2.50"))
+
+    assert await service.total_for_payments([payment_id]) == Money("1.00")
+    assert await service.total_for_payments([]) == Money("0.00")
