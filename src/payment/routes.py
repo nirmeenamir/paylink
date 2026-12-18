@@ -6,9 +6,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query
 
-from src.core.dependencies import BillerProviderDep, EventPublisherDep
 from src.identity.dependency import CurrentAdmin, CurrentUser, SessionDB
 
+from .dependencies import BillerProviderDep, EventPublisherDep
 from .schema import (
     AgentPaymentCreateRequest,
     BillInquiryRequest,

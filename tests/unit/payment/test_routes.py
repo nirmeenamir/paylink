@@ -8,10 +8,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.core.database import get_session
-from src.core.dependencies import get_biller_provider, get_event_publisher
 from src.identity.models import UserRole
 from src.identity.security import create_token
 from src.payment import routes as payment_routes
+from src.payment.dependencies import get_biller_provider, get_event_publisher
 from src.payment.routes import payment_router
 from src.payment.schema import BillInquiryResponse
 from src.shared.error_handlers import register_error_handlers

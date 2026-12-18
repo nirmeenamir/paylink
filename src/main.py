@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 
 from src.biller_catalog.routes import catalog_router
+from src.biller_integration.factory import build_default_factory
 from src.biller_integration.routes import callback_router
 from src.fees.routes import fees_router
 from src.identity.routes import identity_router
@@ -13,6 +14,7 @@ register_error_handlers(app)
 def health():
     return {"status": "ok"}
 
+app.state.biller_provider = build_default_factory()
 
 app.include_router(identity_router)
 app.include_router(fees_router)

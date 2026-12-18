@@ -1,20 +1,17 @@
 from __future__ import annotations
 
-from functools import lru_cache
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 
-from src.biller_integration.factory import build_default_factory
 from src.payment.ports.biller import BillerAdapterProvider
 from src.shared.events import EventPublisher, InMemoryEventPublisher
 
 _publisher = InMemoryEventPublisher()
 
 
-@lru_cache
-def get_biller_provider() -> BillerAdapterProvider:
-    return build_default_factory()
+def get_biller_provider(request: Request) -> BillerAdapterProvider:
+    return request.app.state.biller_provider
 
 
 def get_event_publisher() -> EventPublisher:
@@ -25,6 +22,7 @@ BillerProviderDep = Annotated[
     BillerAdapterProvider,
     Depends(get_biller_provider),
 ]
+
 EventPublisherDep = Annotated[
     EventPublisher,
     Depends(get_event_publisher),
