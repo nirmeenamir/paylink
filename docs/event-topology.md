@@ -87,10 +87,18 @@ ISO-8601 form, and `Money` values as decimal strings. The registry accepts only
 
 ## Publishers and consumers
 
-- Payment Processing is the intended publisher of payment events after its
-  transaction commits. **That publishing call is not wired yet.** The outbox
-  is also not implemented, so a process failure between commit and publish can
-  lose an event.
+- Payment initiation and biller-result processing publish registered payment
+  events through the shared `EventPublisher` after the database transaction
+  commits. Reconciliation injects the same publisher when it resolves an
+  `UNKNOWN` payment. The outbox is not implemented, so a process failure
+  between commit and publish can still lose an event.
+- **NOT WORKING:** the TopUpNet callback adapter calls Payment processing
+  without its required `publisher` argument. Callback outcomes therefore fail
+  before they can publish; the Biller Integration owner needs to wire the
+  shared publisher into that adapter.
+- Support-approved refunds emit `PaymentRefunded`, but the broker serializer's
+  registry accepts only `PaymentCompleted`, `PaymentFailed` and
+  `PaymentUnknown`; `PaymentRefunded` is not broker-serializable.
 - `notifications-worker` consumes `payment.*`. It stores one notification for
   each `(event_id, channel)`; the database unique constraint makes repeated
   broker delivery idempotent. Delivery attempts remain managed by the

@@ -1,0 +1,2 @@
+scenario,target_rate,user_count,user_throughput_per_second,window_seconds,requests,achieved_requests_per_second,failures,business_rejections,failure_rate_percent,p50_ms,p95_ms,p99_ms
+payments,100,200,0.50,60,493,8.22,4,44,0.81,5192.50,17429.71,25936.58
