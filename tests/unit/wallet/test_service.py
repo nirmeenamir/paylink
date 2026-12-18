@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -5,8 +6,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.shared.errors import BadRequestError, NotFoundError
+from src.shared.models import AuditLog
 from src.shared.money import Money
-from src.wallet import service
+from src.wallet import list_entries_for_payment, service
 from src.wallet.models import LedgerBucket, LedgerEntry, LedgerEntryType, Wallet
 from src.wallet.schema import WalletResponse
 
@@ -20,6 +22,13 @@ async def _entries(db_session: AsyncSession, wallet_id) -> list[LedgerEntry]:
     return list(result.all())
 
 
+async def _audit_logs(db_session: AsyncSession) -> list[AuditLog]:
+    result = await db_session.scalars(
+        select(AuditLog).order_by(AuditLog.created_at, AuditLog.id)
+    )
+    return list(result.all())
+
+
 async def _seed_entry(
     db_session: AsyncSession,
     wallet_id,
@@ -29,7 +38,11 @@ async def _seed_entry(
     *,
     payment_id=None,
     description: str | None = None,
+    created_at: datetime | None = None,
 ) -> LedgerEntry:
+    values = {}
+    if created_at is not None:
+        values["created_at"] = created_at
     entry = LedgerEntry(
         wallet_id=wallet_id,
         payment_id=payment_id,
@@ -37,6 +50,7 @@ async def _seed_entry(
         bucket=bucket,
         amount=Money(amount),
         description=description,
+        **values,
     )
     db_session.add(entry)
     await db_session.commit()
@@ -275,6 +289,48 @@ async def test_top_up_creates_available_ledger_entry(db_session, wallet):
     stored = await _entries(db_session, wallet.id)
     assert [item.id for item in stored] == [entry.id]
 
+    logs = await _audit_logs(db_session)
+    assert len(logs) == 1
+    log = logs[0]
+    assert log.action == "TOPUP"
+    assert log.entity_type == "LedgerEntry"
+    assert log.entity_id == entry.id
+    assert log.actor_id == wallet.user_id
+    assert log.reason == "Cash top-up"
+    assert log.created_at is not None
+
+
+@pytest.mark.parametrize("description", [None, "", "   "])
+async def test_top_up_uses_a_default_audit_reason(
+    db_session, wallet, description
+):
+    entry = await service.top_up(
+        db_session,
+        wallet.user_id,
+        Money("50.00"),
+        description=description,
+    )
+
+    logs = await _audit_logs(db_session)
+    assert len(logs) == 1
+    assert logs[0].entity_id == entry.id
+    assert logs[0].reason == "Wallet top-up"
+
+
+async def test_top_up_truncates_a_long_audit_reason(db_session, wallet):
+    entry = await service.top_up(
+        db_session,
+        wallet.user_id,
+        Money("50.00"),
+        description="x" * 300,
+    )
+
+    logs = await _audit_logs(db_session)
+    assert len(logs) == 1
+    assert logs[0].entity_id == entry.id
+    assert len(logs[0].reason) == 255
+    assert logs[0].reason.endswith("...")
+
 
 @pytest.mark.parametrize("amount", [Money("-0.01"), Money.zero()])
 async def test_top_up_rejects_non_positive_amount(db_session, wallet, amount):
@@ -282,11 +338,14 @@ async def test_top_up_rejects_non_positive_amount(db_session, wallet, amount):
         await service.top_up(db_session, wallet.user_id, amount)
 
     assert await _entries(db_session, wallet.id) == []
+    assert await _audit_logs(db_session) == []
 
 
 async def test_top_up_raises_when_user_has_no_wallet(db_session, user):
     with pytest.raises(NotFoundError):
         await service.top_up(db_session, user.id, Money("10.00"))
+
+    assert await _audit_logs(db_session) == []
 
 
 async def test_hold_creates_paired_entries_without_payment_record(
@@ -630,3 +689,46 @@ async def test_credit_refund_raises_when_user_has_no_wallet(db_session, user):
             uuid4(),
             Money("25.00"),
         )
+
+
+async def test_list_entries_for_payment_filters_and_orders(db_session, wallet):
+    payment_id = uuid4()
+    later = await _seed_entry(
+        db_session,
+        wallet.id,
+        LedgerEntryType.CHARGE,
+        LedgerBucket.HELD,
+        "-100.00",
+        payment_id=payment_id,
+        created_at=datetime(2026, 12, 18, 12, 0, tzinfo=UTC),
+    )
+    earlier = await _seed_entry(
+        db_session,
+        wallet.id,
+        LedgerEntryType.HOLD,
+        LedgerBucket.HELD,
+        "100.00",
+        payment_id=payment_id,
+        created_at=datetime(2026, 12, 18, 11, 0, tzinfo=UTC),
+    )
+    await _seed_entry(
+        db_session,
+        wallet.id,
+        LedgerEntryType.HOLD,
+        LedgerBucket.HELD,
+        "200.00",
+        payment_id=uuid4(),
+        created_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+    )
+    await _seed_entry(
+        db_session,
+        wallet.id,
+        LedgerEntryType.TOPUP,
+        LedgerBucket.AVAILABLE,
+        "500.00",
+        created_at=datetime(2026, 12, 18, 9, 0, tzinfo=UTC),
+    )
+
+    entries = await list_entries_for_payment(db_session, payment_id)
+
+    assert [entry.id for entry in entries] == [earlier.id, later.id]

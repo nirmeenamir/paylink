@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.identity.security import decode_token
+from src.shared.audit import AuditLogService
 from src.shared.errors import BadRequestError, ConflictError, NotFoundError
 from src.shared.money import Money
 
@@ -27,6 +28,15 @@ def _as_money(value: Money | Decimal | int) -> Money:
 def _require_positive(amount: Money, field: str) -> None:
     if amount <= Money.zero():
         raise BadRequestError(f"{field} must be positive")
+
+
+def _audit_reason(description: str | None) -> str:
+    reason = description.strip() if description is not None else ""
+    if not reason:
+        return "Wallet top-up"
+    if len(reason) <= 255:
+        return reason
+    return f"{reason[:252]}..."
 
 
 async def _wallet_by_user_id(
@@ -123,6 +133,13 @@ async def top_up(
         description=description,
     )
     await _save_entries(db, [entry])
+    await AuditLogService(db).record(
+        action="TOPUP",
+        entity_type="LedgerEntry",
+        entity_id=entry.id,
+        actor_id=user_id,
+        reason=_audit_reason(description),
+    )
     return entry
 
 
@@ -132,6 +149,17 @@ async def top_up_wallet(
     return await top_up(
         db, UUID(decode_token(token)["sub"]), amount, description=description
     )
+
+
+async def list_entries_for_payment(
+    db: AsyncSession, payment_id: UUID
+) -> list[LedgerEntry]:
+    result = await db.scalars(
+        select(LedgerEntry)
+        .where(LedgerEntry.payment_id == payment_id)
+        .order_by(LedgerEntry.created_at.asc(), LedgerEntry.id.asc())
+    )
+    return list(result.all())
 
 
 async def _post_payment_entries(
@@ -295,6 +323,7 @@ __all__ = [
     "get_wallet",
     "held_balance",
     "hold",
+    "list_entries_for_payment",
     "read_wallet",
     "release",
     "top_up",

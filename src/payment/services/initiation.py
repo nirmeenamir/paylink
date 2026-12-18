@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.biller_catalog import check_payment_input, get_payable_service
 from src.core.clock import Clock, SystemClock
-from src.fees import FeeService, build_fee_service
+from src.fees import (
+    CommissionService,
+    FeeService,
+    build_commission_service,
+    build_fee_service,
+)
 from src.fraud import FraudChain, FraudRequest, build_fraud_chain
 from src.identity import get_user_by_id
 from src.identity.models import UserRole
@@ -74,6 +79,12 @@ def _reason(reason: str) -> str:
     if len(reason) <= 255:
         return reason
     return f"{reason[:252]}..."
+
+
+def _release_reason(reason: str | None) -> str:
+    if reason is None or not reason.strip():
+        return "Payment failed"
+    return _reason(reason)
 
 
 def _response(payment: Payment) -> PaymentResponse:
@@ -230,6 +241,7 @@ async def _create(
     fee_service: FeeService | None,
     fraud_chain: FraudChain | None,
     audit_log: AuditLogService | None,
+    commission_service: CommissionService | None,
 ) -> PaymentResponse:
     caller_id, role = _caller(token)
     if is_agent:
@@ -335,6 +347,7 @@ async def _create(
         entity_type="Payment",
         entity_id=payment.id,
         actor_id=caller_id,
+        reason="Funds held for payment",
     )
 
     await _transition(db, payment, "on_request_sent", now)
@@ -366,30 +379,39 @@ async def _create(
             entity_type="Payment",
             entity_id=payment.id,
             actor_id=caller_id,
+            reason="Biller confirmed payment",
         )
         await audit.record(
             action="FEE_INCOME",
             entity_type="Payment",
             entity_id=payment.id,
             actor_id=caller_id,
+            reason="Fee earned on completed payment",
         )
         if payment.agent_id is not None:
-            commission = fees.calculate_commission(payment.fee_amount)
-            if commission > Money.zero():
+            commissions = commission_service or build_commission_service(db)
+            commission = await commissions.record(
+                payment_id=payment.id,
+                agent_id=payment.agent_id,
+                fee=payment.fee_amount,
+            )
+            if commission.amount > Money.zero():
                 await credit_commission(
-                    db, payment.agent_id, payment.id, commission
+                    db, payment.agent_id, payment.id, commission.amount
                 )
                 await audit.record(
                     action="COMMISSION",
                     entity_type="Payment",
                     entity_id=payment.id,
                     actor_id=caller_id,
+                    reason="Agent commission earned",
                 )
         await audit.record(
             action="PAYMENT_COMPLETED",
             entity_type="Payment",
             entity_id=payment.id,
             actor_id=caller_id,
+            reason="Payment completed",
         )
         await _finalize(db, record, payment)
         await publisher.publish(
@@ -411,6 +433,7 @@ async def _create(
             entity_type="Payment",
             entity_id=payment.id,
             actor_id=caller_id,
+            reason="Biller response timed out",
         )
         await _finalize(db, record, payment)
         await publisher.publish(
@@ -433,6 +456,7 @@ async def _create(
         entity_type="Payment",
         entity_id=payment.id,
         actor_id=caller_id,
+        reason=_release_reason(failure_reason),
     )
     await _transition(db, payment, "on_hold_released", now)
     await audit.record(
@@ -464,6 +488,7 @@ async def create_payment(
     fee_service: FeeService | None = None,
     fraud_chain: FraudChain | None = None,
     audit_log: AuditLogService | None = None,
+    commission_service: CommissionService | None = None,
 ) -> PaymentResponse:
     return await _create(
         db,
@@ -476,6 +501,7 @@ async def create_payment(
         fee_service=fee_service,
         fraud_chain=fraud_chain,
         audit_log=audit_log,
+        commission_service=commission_service,
     )
 
 
@@ -490,6 +516,7 @@ async def create_agent_payment(
     fee_service: FeeService | None = None,
     fraud_chain: FraudChain | None = None,
     audit_log: AuditLogService | None = None,
+    commission_service: CommissionService | None = None,
 ) -> PaymentResponse:
     return await _create(
         db,
@@ -502,6 +529,7 @@ async def create_agent_payment(
         fee_service=fee_service,
         fraud_chain=fraud_chain,
         audit_log=audit_log,
+        commission_service=commission_service,
     )
 
 

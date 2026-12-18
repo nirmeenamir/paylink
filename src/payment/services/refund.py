@@ -69,6 +69,18 @@ def _reason(reason: str | None) -> str | None:
     return f"{reason[:252]}..."
 
 
+def _release_reason(reason: str | None) -> str:
+    if reason is None or not reason.strip():
+        reason = "Payment failed"
+    if len(reason) <= 255:
+        return reason
+    return f"{reason[:252]}..."
+
+
+def _payer_id(payment: Payment) -> UUID:
+    return payment.agent_id or payment.customer_id
+
+
 def _response(payment: Payment) -> PaymentResponse:
     return PaymentResponse.model_validate(payment)
 
@@ -200,7 +212,7 @@ async def request_refund(
         entity_type="RefundRequest",
         entity_id=refund.id,
         actor_id=caller_id,
-        reason=_reason(data.reason),
+        reason=_reason(data.reason or "Refund requested"),
     )
     await save_refund_request(db, refund)
     await db.commit()
@@ -272,7 +284,7 @@ async def approve_refund(
         entity_type="RefundRequest",
         entity_id=refund.id,
         actor_id=caller_id,
-        reason=_reason(data.reason),
+        reason=_reason(data.reason or "Refund approved"),
     )
     fields = await _event_fields(db, payment)
     await db.commit()
@@ -320,7 +332,7 @@ async def reject_refund(
         entity_type="RefundRequest",
         entity_id=refund.id,
         actor_id=caller_id,
-        reason=_reason(data.reason),
+        reason=_reason(data.reason or "Refund rejected"),
     )
     await db.commit()
     return _refund_response(refund, payment)
@@ -355,6 +367,7 @@ async def release_failed_payment(
                 action="HOLD_RELEASE_FAILED",
                 entity_type="Payment",
                 entity_id=payment.id,
+                actor_id=_payer_id(payment),
                 reason="HOLD_NOT_FOUND",
             )
             await db.commit()
@@ -365,7 +378,8 @@ async def release_failed_payment(
         action="HOLD_RELEASE",
         entity_type="Payment",
         entity_id=payment.id,
-        reason=_reason(payment.failure_reason),
+        actor_id=_payer_id(payment),
+        reason=_release_reason(payment.failure_reason),
     )
     fields = await _event_fields(db, payment)
     await db.commit()

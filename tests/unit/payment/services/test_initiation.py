@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from src.biller_catalog.models import BillerServiceModel
-from src.fees import FeeService, build_fee_service
+from src.fees import FeeService, build_commission_service, build_fee_service
 from src.fraud.domain.models import FraudResult
 from src.identity.models import UserRole
 from src.identity.security import create_token
@@ -60,6 +60,14 @@ def _agent_request(
 
 async def _fee_service(db_session) -> FeeService:
     return build_fee_service(db_session)
+
+
+def _assert_audit_reasons(entries, actor_id):
+    assert entries
+    for entry in entries:
+        assert entry.actor_id == actor_id
+        assert entry.reason is not None and entry.reason.strip()
+        assert len(entry.reason) <= 255
 
 
 async def test_inquire_bill_rejects_unknown_biller(
@@ -173,6 +181,13 @@ async def test_create_payment_completes_and_charges_the_customer(
     assert await available_balance(db_session, wallet.id) == Money("647.50")
     assert len(biller_adapter.calls) == 1
     assert any(isinstance(event, PaymentCompleted) for event in publisher.published)
+    assert {entry.action for entry in audit_log.entries} == {
+        "HOLD",
+        "CHARGE",
+        "FEE_INCOME",
+        "PAYMENT_COMPLETED",
+    }
+    _assert_audit_reasons(audit_log.entries, customer.id)
 
 
 async def test_create_payment_rejects_on_fraud_failure(
@@ -264,6 +279,11 @@ async def test_create_payment_timeout_marks_unknown_and_keeps_hold(
     wallet = await get_by_user_id(db_session, customer.id)
     assert await available_balance(db_session, wallet.id) == Money("647.50")
     assert await available_balance(db_session, wallet.id) > Money("0")
+    assert {entry.action for entry in audit_log.entries} == {
+        "HOLD",
+        "PAYMENT_UNKNOWN",
+    }
+    _assert_audit_reasons(audit_log.entries, customer.id)
 
 
 async def test_create_payment_idempotent_replay_returns_the_first_payment(
@@ -370,3 +390,49 @@ async def test_create_agent_payment_credits_commission_to_the_agent(
     assert payment.customer_id == customer.id
     agent_wallet = await get_by_user_id(db_session, agent.id)
     assert await available_balance(db_session, agent_wallet.id) == Money("1.00")
+    commissions = build_commission_service(db_session)
+    assert await commissions.total_for_payments([payment.id]) == Money("1.00")
+    assert {entry.action for entry in audit_log.entries} == {
+        "HOLD",
+        "CHARGE",
+        "FEE_INCOME",
+        "COMMISSION",
+        "PAYMENT_COMPLETED",
+    }
+    _assert_audit_reasons(audit_log.entries, agent.id)
+
+
+async def test_create_payment_biller_refusal_audits_release_and_failure(
+    db_session,
+    funded_customer,
+    electricity_service,
+    clock,
+    biller_provider,
+    biller_adapter,
+    audit_log,
+    publisher,
+):
+    customer = await funded_customer("1000.00")
+    biller_adapter._payment_results = [
+        BillerResult(outcome=BillerOutcome.REFUSED, error_code="PAYMENT_REJECTED")
+    ]
+
+    payment = await create_payment(
+        db_session,
+        create_token(customer.id, UserRole.CUSTOMER),
+        _payment_request(electricity_service),
+        biller_provider=biller_provider,
+        publisher=publisher,
+        clock=clock,
+        fee_service=await _fee_service(db_session),
+        fraud_chain=ScriptedFraudChain(),
+        audit_log=audit_log,
+    )
+
+    assert payment.state is PaymentStatus.REFUNDED
+    assert {entry.action for entry in audit_log.entries} == {
+        "HOLD",
+        "HOLD_RELEASE",
+        "PAYMENT_FAILED",
+    }
+    _assert_audit_reasons(audit_log.entries, customer.id)
