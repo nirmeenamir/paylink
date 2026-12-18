@@ -45,6 +45,16 @@ def _default_rules() -> tuple[tuple[str, str, dict], ...]:
                 "min_fee": fees.mobile_topup.min_fee,
             },
         ),
+        (
+            "NETCO",
+            "Internet bill",
+            {
+                "fee_type": FeeType.TIERED,
+                "tier_threshold": fees.internet.threshold,
+                "tier_low_fee": fees.internet.low_fee,
+                "tier_high_fee": fees.internet.high_fee,
+            },
+        ),
     )
 
 

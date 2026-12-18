@@ -440,10 +440,10 @@ ElectroCo meters:
 | `10000002` | 80.00 | second customer, small bill |
 | `10000003` | 200.00 | `METER_SUSPENDED` on payment |
 | `10000004` | 6000.00 | above the basic daily limit (5,000), below the single-payment maximum |
-| `10000005` | 10000.00 | exactly the single-payment maximum (allowed if the limit is checked on the bill amount, see open points) |
+| `10000005` | 10000.00 | exactly the single-payment maximum (allowed: the limit is checked on the bill amount) |
 | `10000006` | 10500.00 | above the single-payment maximum (rejected either way) |
 | `10000007` | 5.00 | exactly the minimum (allowed) |
-| `10000008` | 4.99 | below the minimum (rejected if the minimum is checked on the bill amount; if it is checked on the total with fee, 4.99 + 2.50 = 7.49 passes, see open points) |
+| `10000008` | 4.99 | below the minimum (rejected: the limit is checked on the bill amount, not on the total with the fee) |
 | `10000009` | 9000.00 | verified daily limit (30,000): three payments pass (27,000, or 27,007.50 with fees) and the fourth is over, whether or not fees count |
 | `10000010` | 150.00 | always paid: `BILL_ALREADY_PAID` on payment |
 | `99999999` | none | `METER_NOT_FOUND` |
@@ -489,15 +489,15 @@ In hard case 2 the payment becomes Unknown. Whether it later becomes Completed o
 | Unknown to Failed (biller never received it) | `drop_request` | `404 NOT_FOUND` (AquaCo: `Status` = `NOT_FOUND`) |
 | Unknown stays Unknown (queries fail too) | `drop_response`, make the payment, then switch to `down` | `503` |
 
-Habiba and Sama should test both the "recorded" and the "not recorded" paths. The settlement file of the "recorded" paths lists the payment; the file of `drop_request` does not.
+Habiba and Sama should test both the "recorded" and the "not recorded" paths. The settlement file of the "recorded" paths lists the payment; the file of `drop_request` does not. Covered by `tests/unit/payment/services/test_unknown_paths.py` (recorded paid, recorded refused, not recorded, and status queries failing).
 
 ## 11. Open points
 
 - ~~Final path of the TopUpNet callback endpoint in the app~~ — resolved: `POST /callbacks/topupnet` (§12.6).
-- Refusal rules differ on purpose, but they are **our decision, not the brief's**: ElectroCo refuses any amount different from the bill (`AMOUNT_MISMATCH`), AquaCo refuses only an amount above the bill (partial payments are accepted). Keep or align?
-- What the single-payment limits (5 and 10,000) and the daily limit apply to: the **bill amount** or the **total with the service fee**. It changes the expected result for meters `10000005` and `10000008`. Decide with Abdallah (owner of the fraud chain), write it in `docs/requirements.md`, then fix the "Use" column of those meters here.
+- ~~Refusal rules differ on purpose, but they are **our decision, not the brief's**~~ — resolved (Sama, 2026-12-18): keep them different. ElectroCo refuses any amount different from the bill (`AMOUNT_MISMATCH`); AquaCo refuses only an amount above the bill (`4002 AMOUNT_EXCEEDS_BILL`) and accepts equal or lower amounts. Each adapter maps its biller's rule to the standard `BillerResult`, so Payment does not depend on the difference.
+- ~~What the single-payment limits (5 and 10,000) and the daily limit apply to: the **bill amount** or the **total with the service fee**~~ — resolved (Sama, 2026-12-18): **bill amount** (before the service fee), matching Payment's limit check and Fraud's daily total. Meter `10000005` (10,000.00) is allowed and meter `10000008` (4.99) is rejected; the "Use" column above is updated.
 - ~~How many SMS requests hard case 5 expects in `/_control/requests`~~ — resolved: 4 (initial attempt plus 3 retries), written in `tests/hard_cases/test_hc5_sms_down.py` (§12.6).
-- Business day for the daily limit: Cairo midnight or UTC. It affects the tests with the fake clock. Settlement files use UTC dates either way.
+- ~~Business day for the daily limit: Cairo midnight or UTC~~ — resolved (Sama, 2026-12-18): **UTC calendar day** (00:00 UTC to 00:00 UTC), matching `Payment.created_at`, `total_paid_on` and the UTC settlement dates. Tests with the fake clock use the same UTC day.
 - Real timing of the TopUpNet callback in the demo: Nirmeen sets it with `callback_delay_seconds`.
 
 ## 12. Implementation decisions (v1.8)
@@ -555,3 +555,10 @@ v1.8: ElectroCo v2 implemented; decisions in 12.1/12.2.
 
 - TopUpNet callback endpoint: `POST /callbacks/topupnet` (Biller Integration owns the route; Payment ignores and logs duplicate callbacks).
 - Hard case 5 expects **4** SMS requests in `/_control/requests`: the first attempt plus 3 retries (fixed in `tests/hard_cases/test_hc5_sms_down.py`).
+
+### 12.7 Team decisions closed on 2026-12-18
+
+- Refusal rules stay different (§11): ElectroCo refuses any amount different from the bill; AquaCo refuses only an amount above the bill.
+- Single-payment limits (5 and 10,000) and the daily limit apply to the bill amount, not the total with the fee.
+- The daily limit uses a UTC calendar day.
+- The "recorded" and "not recorded" Unknown paths are covered by `tests/unit/payment/services/test_unknown_paths.py`; the limit decisions are pinned by `tests/unit/payment/services/test_limit_decision.py`.
