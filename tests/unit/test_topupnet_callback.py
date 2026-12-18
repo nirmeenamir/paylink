@@ -171,3 +171,46 @@ def test_main_registers_the_callback_route():
 
     assert "/callbacks/topupnet" in paths
     assert "post" in paths["/callbacks/topupnet"]
+
+
+def test_callback_passes_the_shared_publisher_to_payment(monkeypatch):
+    """Regression: the callback must pass the shared publisher to Payment."""
+    from src.biller_integration import routes as callback_routes
+    from src.payment.dependencies import get_event_publisher
+
+    captured: dict[str, object] = {}
+
+    async def fake_apply_biller_result(db, reference, result, *, publisher):
+        captured["db"] = db
+        captured["reference"] = reference
+        captured["result"] = result
+        captured["publisher"] = publisher
+        return None
+
+    monkeypatch.setattr(
+        callback_routes, "apply_biller_result", fake_apply_biller_result
+    )
+    publisher = object()
+    session = FakeSession()
+
+    async def override_session() -> AsyncIterator[FakeSession]:
+        yield session
+
+    async def override_publisher() -> AsyncIterator[object]:
+        yield publisher
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(callback_router)
+    app.dependency_overrides[get_session] = override_session
+    app.dependency_overrides[get_topupnet_adapter] = make_adapter
+    app.dependency_overrides[get_event_publisher] = override_publisher
+
+    with TestClient(app) as test_client:
+        response = test_client.post(PATH, json=success_payload())
+
+    assert response.status_code == 200
+    assert captured["db"] is session
+    assert captured["reference"] == "PL-20261210-000125"
+    assert captured["result"].outcome == BillerOutcome.CONFIRMED
+    assert captured["publisher"] is publisher
