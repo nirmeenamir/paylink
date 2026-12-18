@@ -179,7 +179,7 @@ async def test_approve_refund_requires_support_and_unknown_refund_is_not_found(
     agent = await add_agent()
     decision = RefundDecisionRequest(reason="Approved")
 
-    with pytest.raises(NotFoundError):
+    with pytest.raises(ForbiddenError):
         await approve_refund(
             db_session,
             create_token(customer.id, UserRole.CUSTOMER),

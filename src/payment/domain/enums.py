@@ -12,4 +12,10 @@ class PaymentStatus(StrEnum):
     REFUNDED = "REFUNDED"
 
 
-__all__ = ["PaymentStatus"]
+class RefundRequestStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+__all__ = ["PaymentStatus", "RefundRequestStatus"]

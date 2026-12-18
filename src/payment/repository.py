@@ -9,7 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.shared.money import Money
 
-from .models import IdempotencyRecord, Payment, PaymentStatus, PaymentStatusHistory
+from .models import (
+    IdempotencyRecord,
+    Payment,
+    PaymentStatus,
+    PaymentStatusHistory,
+    RefundRequestModel,
+    RefundRequestStatus,
+)
 
 _PAID_STATES = (
     PaymentStatus.FUNDS_HELD,
@@ -156,6 +163,73 @@ async def update_idempotency_record(
     return record
 
 
+async def create_refund_request(
+    db: AsyncSession, refund: RefundRequestModel
+) -> RefundRequestModel:
+    db.add(refund)
+    await db.flush()
+    return refund
+
+
+async def get_refund_request_by_id(
+    db: AsyncSession, refund_id: UUID
+) -> RefundRequestModel | None:
+    return await db.scalar(
+        select(RefundRequestModel).where(RefundRequestModel.id == refund_id)
+    )
+
+
+async def get_refund_request_for_update(
+    db: AsyncSession, refund_id: UUID
+) -> RefundRequestModel | None:
+    return await db.scalar(
+        select(RefundRequestModel)
+        .where(RefundRequestModel.id == refund_id)
+        .with_for_update()
+    )
+
+
+async def save_refund_request(
+    db: AsyncSession, refund: RefundRequestModel
+) -> RefundRequestModel:
+    db.add(refund)
+    await db.flush()
+    return refund
+
+
+async def list_refund_requests(
+    db: AsyncSession, status: RefundRequestStatus | None = None
+) -> list[RefundRequestModel]:
+    query = select(RefundRequestModel)
+    if status is not None:
+        query = query.where(RefundRequestModel.status == status)
+    result = await db.scalars(
+        query.order_by(
+            RefundRequestModel.requested_at.desc(),
+            RefundRequestModel.id.desc(),
+        )
+    )
+    return list(result.all())
+
+
+async def get_blocking_refund_request_for_payment(
+    db: AsyncSession, payment_id: UUID
+) -> RefundRequestModel | None:
+    return await db.scalar(
+        select(RefundRequestModel)
+        .where(
+            RefundRequestModel.payment_id == payment_id,
+            RefundRequestModel.status.in_(
+                (
+                    RefundRequestStatus.PENDING,
+                    RefundRequestStatus.APPROVED,
+                )
+            ),
+        )
+        .limit(1)
+    )
+
+
 __all__ = [
     "create_payment",
     "get_payment_by_id",
@@ -170,4 +244,10 @@ __all__ = [
     "get_idempotency_record_by_payment_id",
     "create_idempotency_record",
     "update_idempotency_record",
+    "create_refund_request",
+    "get_refund_request_by_id",
+    "get_refund_request_for_update",
+    "save_refund_request",
+    "list_refund_requests",
+    "get_blocking_refund_request_for_payment",
 ]
