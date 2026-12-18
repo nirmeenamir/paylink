@@ -494,7 +494,7 @@ Habiba and Sama should test both the "recorded" and the "not recorded" paths. Th
 ## 11. Open points
 
 - ~~Final path of the TopUpNet callback endpoint in the app~~ — resolved: `POST /callbacks/topupnet` (§12.6).
-- Refusal rules differ on purpose, but they are **our decision, not the brief's**: ElectroCo refuses any amount different from the bill (`AMOUNT_MISMATCH`), AquaCo refuses only an amount above the bill (partial payments are accepted). Keep or align?
+- ~~Refusal rules differ on purpose, but they are **our decision, not the brief's**~~ — resolved (Sama, 2026-12-18): keep them different. ElectroCo refuses any amount different from the bill (`AMOUNT_MISMATCH`); AquaCo refuses only an amount above the bill (`4002 AMOUNT_EXCEEDS_BILL`) and accepts equal or lower amounts. Each adapter maps its biller's rule to the standard `BillerResult`, so Payment does not depend on the difference.
 - What the single-payment limits (5 and 10,000) and the daily limit apply to: the **bill amount** or the **total with the service fee**. It changes the expected result for meters `10000005` and `10000008`. Decide with Abdallah (owner of the fraud chain), write it in `docs/requirements.md`, then fix the "Use" column of those meters here.
 - ~~How many SMS requests hard case 5 expects in `/_control/requests`~~ — resolved: 4 (initial attempt plus 3 retries), written in `tests/hard_cases/test_hc5_sms_down.py` (§12.6).
 - Business day for the daily limit: Cairo midnight or UTC. It affects the tests with the fake clock. Settlement files use UTC dates either way.
@@ -555,3 +555,7 @@ v1.8: ElectroCo v2 implemented; decisions in 12.1/12.2.
 
 - TopUpNet callback endpoint: `POST /callbacks/topupnet` (Biller Integration owns the route; Payment ignores and logs duplicate callbacks).
 - Hard case 5 expects **4** SMS requests in `/_control/requests`: the first attempt plus 3 retries (fixed in `tests/hard_cases/test_hc5_sms_down.py`).
+
+### 12.7 Team decisions closed on 2026-12-18
+
+- Refusal rules stay different (§11): ElectroCo refuses any amount different from the bill; AquaCo refuses only an amount above the bill.
