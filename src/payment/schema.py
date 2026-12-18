@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
 
@@ -9,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from src.shared.money import Money
 
-from .models import PaymentStatus
+from .domain.enums import PaymentStatus, RefundRequestStatus
 
 NonBlank128 = Annotated[
     str,
@@ -100,12 +99,6 @@ class PaymentLedgerEntryResponse(BaseModel):
 class PaymentDetailResponse(PaymentResponse):
     status_history: list[PaymentStatusHistoryResponse]
     ledger_entries: list[PaymentLedgerEntryResponse]
-
-
-class RefundRequestStatus(StrEnum):
-    PENDING = "PENDING"
-    APPROVED = "APPROVED"
-    REJECTED = "REJECTED"
 
 
 class RefundCreateRequest(BaseModel):

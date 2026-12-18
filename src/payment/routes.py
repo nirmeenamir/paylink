@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query
 
 from src.identity.dependency import CurrentAdmin, CurrentUser, SessionDB
 
+from .dependencies import BillerProviderDep, EventPublisherDep
 from .schema import (
     AgentPaymentCreateRequest,
     BillInquiryRequest,
@@ -21,6 +22,7 @@ from .schema import (
     RefundRequestResponse,
     RefundRequestStatus,
 )
+from .services import initiation, processing, refund
 
 payment_router = APIRouter(prefix="/api", tags=["payments"])
 
@@ -32,8 +34,16 @@ async def inquire_bill(
     data: BillInquiryRequest,
     token: CurrentUser,
     db: SessionDB,
+    biller_provider: BillerProviderDep,
 ) -> BillInquiryResponse:
-    raise NotImplementedError
+    return await initiation.inquire_bill(
+        db,
+        token,
+        biller_code,
+        service_id,
+        data.fields,
+        biller_provider=biller_provider,
+    )
 
 
 @payment_router.post("/payments")
@@ -41,8 +51,16 @@ async def create_payment(
     data: PaymentCreateRequest,
     token: CurrentUser,
     db: SessionDB,
+    biller_provider: BillerProviderDep,
+    publisher: EventPublisherDep,
 ) -> PaymentResponse:
-    raise NotImplementedError
+    return await initiation.create_payment(
+        db,
+        token,
+        data,
+        biller_provider=biller_provider,
+        publisher=publisher,
+    )
 
 
 @payment_router.post("/agents/payments")
@@ -50,8 +68,16 @@ async def create_agent_payment(
     data: AgentPaymentCreateRequest,
     token: CurrentUser,
     db: SessionDB,
+    biller_provider: BillerProviderDep,
+    publisher: EventPublisherDep,
 ) -> PaymentResponse:
-    raise NotImplementedError
+    return await initiation.create_agent_payment(
+        db,
+        token,
+        data,
+        biller_provider=biller_provider,
+        publisher=publisher,
+    )
 
 
 @payment_router.get("/payments/{payment_id}")
@@ -60,7 +86,7 @@ async def get_payment(
     token: CurrentUser,
     db: SessionDB,
 ) -> PaymentResponse:
-    raise NotImplementedError
+    return await processing.get_payment(db, token, payment_id)
 
 
 @payment_router.post("/payments/{payment_id}/refunds")
@@ -70,7 +96,7 @@ async def request_refund(
     token: CurrentUser,
     db: SessionDB,
 ) -> RefundRequestResponse:
-    raise NotImplementedError
+    return await refund.request_refund(db, token, payment_id, data)
 
 
 @payment_router.get("/support/payments/{reference}")
@@ -88,7 +114,7 @@ async def list_refunds(
     db: SessionDB,
     status: RefundRequestStatus | None = None,
 ) -> list[RefundRequestResponse]:
-    raise NotImplementedError
+    return await refund.list_refunds(db, token, status)
 
 
 @payment_router.post("/support/refunds/{refund_id}/approve")
@@ -97,8 +123,15 @@ async def approve_refund(
     data: RefundDecisionRequest,
     token: CurrentUser,
     db: SessionDB,
+    publisher: EventPublisherDep,
 ) -> RefundRequestResponse:
-    raise NotImplementedError
+    return await refund.approve_refund(
+        db,
+        token,
+        refund_id,
+        data,
+        publisher=publisher,
+    )
 
 
 @payment_router.post("/support/refunds/{refund_id}/reject")
@@ -107,8 +140,15 @@ async def reject_refund(
     data: RefundDecisionRequest,
     token: CurrentUser,
     db: SessionDB,
+    publisher: EventPublisherDep,
 ) -> RefundRequestResponse:
-    raise NotImplementedError
+    return await refund.reject_refund(
+        db,
+        token,
+        refund_id,
+        data,
+        publisher=publisher,
+    )
 
 
 @payment_router.get("/admin/payments/daily-totals")
