@@ -9,6 +9,7 @@ from .service import (
     get_wallet,
     held_balance,
     hold,
+    list_entries_for_payment,
     release,
     top_up,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "get_wallet",
     "held_balance",
     "hold",
+    "list_entries_for_payment",
     "release",
     "top_up",
     "wallet_router",

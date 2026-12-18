@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 import pytest
@@ -12,8 +13,14 @@ from src.identity.models import UserRole
 from src.identity.security import create_token
 from src.payment import routes as payment_routes
 from src.payment.dependencies import get_biller_provider, get_event_publisher
+from src.payment.models import PaymentStatus
 from src.payment.routes import payment_router
-from src.payment.schema import BillInquiryResponse
+from src.payment.schema import (
+    BillerFailureCount,
+    BillInquiryResponse,
+    DailyTotalsResponse,
+    PaymentDetailResponse,
+)
 from src.shared.error_handlers import register_error_handlers
 from src.shared.events import InMemoryEventPublisher
 from src.shared.money import Money
@@ -187,8 +194,23 @@ def test_inquiry_returns_the_response_shape(client, monkeypatch):
     } <= response.json().keys()
 
 
-@pytest.mark.skip(reason="FR-28 daily totals service is not implemented yet")
-def test_daily_totals_returns_the_response_shape(client):
+def test_daily_totals_returns_the_response_shape(client, monkeypatch):
+    calls = []
+
+    async def fake_daily_totals(db, report_date):
+        calls.append(report_date)
+        return DailyTotalsResponse(
+            report_date=report_date,
+            payments_count=2,
+            payments_total=Money("300.00"),
+            fees_earned=Money("5.00"),
+            commissions_paid=Money("2.00"),
+            failures_by_biller=[
+                BillerFailureCount(biller_code="AQUACO", failure_count=1)
+            ],
+        )
+
+    monkeypatch.setattr(payment_routes.reporting, "get_daily_totals", fake_daily_totals)
     response = client.get(
         "/api/admin/payments/daily-totals",
         headers=auth(UserRole.ADMIN),
@@ -196,11 +218,57 @@ def test_daily_totals_returns_the_response_shape(client):
     )
 
     assert response.status_code == 200
+    assert calls == [date(2026, 12, 16)]
+    assert response.json() == {
+        "report_date": "2026-12-16",
+        "payments_count": 2,
+        "payments_total": "300.00",
+        "fees_earned": "5.00",
+        "commissions_paid": "2.00",
+        "failures_by_biller": [{"biller_code": "AQUACO", "failure_count": 1}],
+    }
+
+
+def test_search_payment_returns_payment_detail_shape(client, monkeypatch):
+    payment_id = uuid4()
+    customer_id = uuid4()
+    service_id = uuid4()
+    now = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    calls = []
+
+    async def fake_search(db, token, reference):
+        calls.append(reference)
+        return PaymentDetailResponse(
+            id=payment_id,
+            reference=reference,
+            idempotency_key="idem-1",
+            customer_id=customer_id,
+            agent_id=None,
+            service_id=service_id,
+            bill_reference="BILL-1",
+            amount=Money("100.00"),
+            fee_amount=Money("2.50"),
+            total_amount=Money("102.50"),
+            state=PaymentStatus.COMPLETED,
+            biller_transaction_id="TX-1",
+            failure_reason=None,
+            created_at=now,
+            updated_at=now,
+            status_history=[],
+            ledger_entries=[],
+        )
+
+    monkeypatch.setattr(payment_routes.processing, "search_payment", fake_search)
+    response = client.get(
+        "/api/support/payments/PL-TEST-0001",
+        headers=auth(UserRole.SUPPORT),
+    )
+
+    assert response.status_code == 200
+    assert calls == ["PL-TEST-0001"]
     assert {
-        "report_date",
-        "payments_count",
-        "payments_total",
-        "fees_earned",
-        "commissions_paid",
-        "failures_by_biller",
+        "id",
+        "reference",
+        "status_history",
+        "ledger_entries",
     } <= response.json().keys()

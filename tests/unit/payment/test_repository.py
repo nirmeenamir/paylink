@@ -14,9 +14,11 @@ from src.payment.models import (
 )
 from src.payment.repository import (
     add_status_history,
+    completed_payment_summaries_on,
     count_since,
     create_idempotency_record,
     create_payment,
+    failed_payment_service_ids_on,
     get_idempotency_record_by_key,
     get_idempotency_record_by_payment_id,
     get_payment_by_id,
@@ -251,3 +253,58 @@ async def test_count_since_excludes_initiated_payments(db_session, add_user, add
     await add_payment(customer, state=PaymentStatus.COMPLETED)
 
     assert await count_since(db_session, customer.id, since) == 1
+
+
+async def test_completed_payment_summaries_on_uses_completed_payments_in_the_utc_day(
+    db_session, add_user, add_payment
+):
+    customer = await add_user()
+    included = await add_payment(
+        customer,
+        amount="100.00",
+        fee_amount="2.50",
+        state=PaymentStatus.COMPLETED,
+        created_at=datetime(2026, 12, 16, 0, 0, tzinfo=UTC),
+    )
+    await add_payment(
+        customer,
+        state=PaymentStatus.COMPLETED,
+        created_at=datetime(2026, 12, 15, 23, 59, tzinfo=UTC),
+    )
+    await add_payment(
+        customer,
+        state=PaymentStatus.COMPLETED,
+        created_at=datetime(2026, 12, 17, 0, 0, tzinfo=UTC),
+    )
+    await add_payment(customer, state=PaymentStatus.FAILED)
+
+    rows = await completed_payment_summaries_on(db_session, DAY)
+
+    assert rows == [(included.id, Money("100.00"), Money("2.50"))]
+
+
+async def test_failed_payment_service_ids_on_includes_failed_and_refunded_only(
+    db_session, add_user, add_payment
+):
+    customer = await add_user()
+    failed = await add_payment(
+        customer,
+        state=PaymentStatus.FAILED,
+        created_at=datetime(2026, 12, 16, 0, 0, tzinfo=UTC),
+    )
+    refunded = await add_payment(
+        customer,
+        state=PaymentStatus.REFUNDED,
+        created_at=datetime(2026, 12, 16, 23, 59, tzinfo=UTC),
+    )
+    await add_payment(customer, state=PaymentStatus.REJECTED)
+    await add_payment(customer, state=PaymentStatus.COMPLETED)
+    await add_payment(
+        customer,
+        state=PaymentStatus.FAILED,
+        created_at=datetime(2026, 12, 17, 0, 0, tzinfo=UTC),
+    )
+
+    service_ids = await failed_payment_service_ids_on(db_session, DAY)
+
+    assert sorted(service_ids) == sorted([failed.service_id, refunded.service_id])

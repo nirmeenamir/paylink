@@ -8,18 +8,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.biller_catalog import get_biller_code
 from src.core.clock import Clock, SystemClock
-from src.fees import FeeService, build_fee_service
+from src.fees import (
+    CommissionService,
+    FeeService,
+    build_commission_service,
+)
 from src.identity import get_user_by_id
 from src.identity.models import UserRole
 from src.identity.security import decode_token
 from src.payment.events import PaymentCompleted, PaymentFailed, PaymentUnknown
 from src.payment.ports.biller import BillerOutcome, BillerResult
-from src.payment.schema import PaymentResponse
+from src.payment.schema import (
+    PaymentDetailResponse,
+    PaymentLedgerEntryResponse,
+    PaymentResponse,
+    PaymentStatusHistoryResponse,
+)
 from src.shared.audit import AuditLogService
 from src.shared.errors import ForbiddenError, NotFoundError, UnauthorizedError
 from src.shared.events import EventPublisher
 from src.shared.money import Money
-from src.wallet import charge, credit_commission, release
+from src.wallet import (
+    charge,
+    credit_commission,
+    list_entries_for_payment,
+    release,
+)
 
 from ..domain.payments import Payment as DomainPayment
 from ..models import Payment, PaymentStatus, PaymentStatusHistory
@@ -28,6 +42,7 @@ from ..repository import (
     get_payment_by_id,
     get_payment_by_reference,
     get_payment_for_update,
+    get_status_history,
     save_payment,
 )
 
@@ -50,6 +65,16 @@ def _reason(reason: str) -> str:
     if len(reason) <= 255:
         return reason
     return f"{reason[:252]}..."
+
+
+def _release_reason(reason: str | None) -> str:
+    if reason is None or not reason.strip():
+        return "Payment failed"
+    return _reason(reason)
+
+
+def _payer_id(payment: Payment) -> UUID:
+    return payment.agent_id or payment.customer_id
 
 
 def _response(payment: Payment) -> PaymentResponse:
@@ -135,6 +160,31 @@ async def get_payment(
     return _response(payment)
 
 
+async def search_payment(
+    db: AsyncSession,
+    token: str,
+    reference: str,
+) -> PaymentDetailResponse:
+    _, role = _caller(token)
+    if role is not UserRole.SUPPORT:
+        raise ForbiddenError("Support access required", code="SUPPORT_REQUIRED")
+    payment = await get_payment_by_reference(db, reference)
+    if payment is None:
+        raise NotFoundError("Payment not found", code="PAYMENT_NOT_FOUND")
+
+    history = await get_status_history(db, payment.id)
+    entries = await list_entries_for_payment(db, payment.id)
+    return PaymentDetailResponse(
+        **_response(payment).model_dump(),
+        status_history=[
+            PaymentStatusHistoryResponse.model_validate(item) for item in history
+        ],
+        ledger_entries=[
+            PaymentLedgerEntryResponse.model_validate(item) for item in entries
+        ],
+    )
+
+
 async def apply_biller_result(
     db: AsyncSession,
     reference: str,
@@ -144,6 +194,7 @@ async def apply_biller_result(
     clock: Clock | None = None,
     fee_service: FeeService | None = None,
     audit_log: AuditLogService | None = None,
+    commission_service: CommissionService | None = None,
 ) -> PaymentResponse:
     found = await get_payment_by_reference(db, reference)
     if found is None:
@@ -154,7 +205,6 @@ async def apply_biller_result(
 
     now = _clock(clock).now()
     audit = audit_log or AuditLogService(db)
-    fees = fee_service or build_fee_service(db)
     state = payment.state
 
     if result.outcome is BillerOutcome.CONFIRMED:
@@ -184,27 +234,40 @@ async def apply_biller_result(
             action="CHARGE",
             entity_type="Payment",
             entity_id=payment.id,
+            actor_id=_payer_id(payment),
+            reason="Biller confirmed payment",
         )
         await audit.record(
             action="FEE_INCOME",
             entity_type="Payment",
             entity_id=payment.id,
+            actor_id=_payer_id(payment),
+            reason="Fee earned on completed payment",
         )
         if payment.agent_id is not None:
-            commission = fees.calculate_commission(payment.fee_amount)
-            if commission > Money.zero():
+            commissions = commission_service or build_commission_service(db)
+            commission = await commissions.record(
+                payment_id=payment.id,
+                agent_id=payment.agent_id,
+                fee=payment.fee_amount,
+            )
+            if commission.amount > Money.zero():
                 await credit_commission(
-                    db, payment.agent_id, payment.id, commission
+                    db, payment.agent_id, payment.id, commission.amount
                 )
                 await audit.record(
                     action="COMMISSION",
                     entity_type="Payment",
                     entity_id=payment.id,
+                    actor_id=_payer_id(payment),
+                    reason="Agent commission earned",
                 )
         await audit.record(
             action="PAYMENT_COMPLETED",
             entity_type="Payment",
             entity_id=payment.id,
+            actor_id=_payer_id(payment),
+            reason="Payment completed",
         )
         fields = await _event_fields(db, payment)
         event = PaymentCompleted(**fields, total=payment.total_amount)
@@ -238,12 +301,15 @@ async def apply_biller_result(
             action="HOLD_RELEASE",
             entity_type="Payment",
             entity_id=payment.id,
+            actor_id=_payer_id(payment),
+            reason=_release_reason(payment.failure_reason or failure_reason),
         )
         await _transition(db, payment, "on_hold_released", now)
         await audit.record(
             action="PAYMENT_FAILED",
             entity_type="Payment",
             entity_id=payment.id,
+            actor_id=_payer_id(payment),
             reason=_reason(failure_reason),
         )
         fields = await _event_fields(db, payment)
@@ -269,6 +335,8 @@ async def apply_biller_result(
             action="PAYMENT_UNKNOWN",
             entity_type="Payment",
             entity_id=payment.id,
+            actor_id=_payer_id(payment),
+            reason="Biller response timed out",
         )
         fields = await _event_fields(db, payment)
         event = PaymentUnknown(**fields, total=payment.total_amount)
@@ -287,4 +355,4 @@ async def apply_biller_result(
     return _response(payment)
 
 
-__all__ = ["apply_biller_result", "get_payment"]
+__all__ = ["apply_biller_result", "get_payment", "search_payment"]

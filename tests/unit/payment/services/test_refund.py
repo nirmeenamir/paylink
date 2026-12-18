@@ -323,6 +323,33 @@ async def test_release_failed_payment_releases_hold_once(
         if entry.entry_type == "HOLD_RELEASE"
     ]
     assert len(releases_after) == 2
+    assert len(audit_log.entries) == 1
+    entry = audit_log.entries[0]
+    assert entry.action == "HOLD_RELEASE"
+    assert entry.actor_id == customer.id
+    assert entry.reason == "Payment failed"
+
+
+async def test_release_failed_payment_audits_failed_release_with_payer(
+    db_session, funded_customer, add_payment, audit_log, publisher, clock
+):
+    customer = await funded_customer("1000.00")
+    payment = await add_payment(customer, state=PaymentStatus.FAILED)
+
+    with pytest.raises(BadRequestError):
+        await release_failed_payment(
+            db_session,
+            payment.id,
+            publisher=publisher,
+            clock=clock,
+            audit_log=audit_log,
+        )
+
+    assert len(audit_log.entries) == 1
+    entry = audit_log.entries[0]
+    assert entry.action == "HOLD_RELEASE_FAILED"
+    assert entry.actor_id == customer.id
+    assert entry.reason == "HOLD_NOT_FOUND"
 
 
 async def test_release_failed_payment_rejects_unknown_payment(

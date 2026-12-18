@@ -7,7 +7,7 @@ from src.fees.routes import fees_router
 from src.identity.routes import identity_router
 from src.payment.routes import payment_router
 from src.shared.error_handlers import register_error_handlers
-from src.wallet.routes import wallet_router
+from src.wallet import wallet_router
 
 app = FastAPI(title="PayLink")
 register_error_handlers(app)
